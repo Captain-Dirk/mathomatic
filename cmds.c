@@ -540,6 +540,10 @@ solve_command (char *cp)
 		cp = skip_param(cp);
 	}
 	if (!get_range(&cp, &start, &stop)) {
+#if	LIBRARY
+		if (error_str == NULL)
+			error(_("No equations to solve."));
+#endif
 		warning(_("No equations to solve."));
 		return false;
 	}
@@ -590,6 +594,7 @@ solve_command (char *cp)
 		did_something = true;
 		if (verify_flag) {
 			pre_v = 0;
+#if	!LIBRARY
 			fprintf(gfp, _("Solving equation #%d for "), cur_equation + 1);
 			list_proc(&want, 1, false);
 			if (verify_flag == 2) {
@@ -599,11 +604,12 @@ solve_command (char *cp)
 			}
 			if (want.kind == VARIABLE) {
 				fprintf(gfp, "verification...\n");
-				if (solved_equation(cur_equation)) {
-					pre_v = lhs[cur_equation][0].token.variable;
-				}
 			} else {
 				fprintf(gfp, "identity verification...\n");
+			}
+#endif
+			if (want.kind == VARIABLE && solved_equation(cur_equation)) {
+				pre_v = lhs[cur_equation][0].token.variable;
 			}
 			copy_espace(cur_equation, i);
 			if (verify_flag == 2 && !save_equation(cur_equation)) {
@@ -655,12 +661,14 @@ check_result:
 				contains_infinity = (exp_contains_infinity(lhs[i], n_lhs[i])
 				    || exp_contains_infinity(rhs[i], n_rhs[i]));
 				if (se_compare(lhs[i], n_lhs[i], rhs[i], n_rhs[i], &diff_sign) && (want.kind != VARIABLE || !diff_sign)) {
+#if	!LIBRARY
 					if (want.kind != VARIABLE) {
 						fprintf(gfp, _("This equation is an identity.\n"));
 					} else if (plural_flag)
 						fprintf(gfp, _("All solutions verified.\n"));
 					else
 						fprintf(gfp, _("Solution verified.\n"));
+#endif
 					if (contains_infinity) {
 						error(_("Solution might be incorrect because it contains infinity or NaN."));
 						if (verify_flag == 2) {
@@ -696,7 +704,9 @@ check_result:
 					}
 				}
 			} else {
+#if	!LIBRARY
 				printf(_("Solve failed for equation space #%d.\n"), cur_equation + 1);
+#endif
 				rv = 0;
 			}
 		} else {
@@ -716,7 +726,11 @@ check_result:
 			list_esdebug(1, i);
 		}
 	} else {
+#if	LIBRARY
+		error(_("No equations to solve."));
+#else
 		printf(_("No work done.\n"));
+#endif
 	}
 	n_lhs[i] = 0;
 	n_rhs[i] = 0;

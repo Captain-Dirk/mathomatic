@@ -140,12 +140,12 @@ error_bug (
 {
 /* Return and display the passed error message in str. */
 	error(str);	/* str must be a constant string, temporary strings don't work */
-#if	SILENT || LIBRARY
+#if	!LIBRARY
+#if	SILENT
 	printf("%s\n", str);
 #endif
 	printf(_("Please report this bug to the maintainers,\n"));
 	printf(_("along with the entry sequence that caused it.\n"));
-#if	!LIBRARY
 	printf(_("Type \"help bugs\" for info on how to report bugs found in this program.\n"));
 #endif
 	longjmp(jmp_save, 13);	/* Abort the current operation with the critical error number 13. */
@@ -1241,7 +1241,9 @@ extra_characters (
 	if (cp) {
 		cp = skip_comma_space(cp);
 		if (*cp) {
+#if	!LIBRARY
 			printf(_("\nError: \"%s\" not required on input line.\n"), cp);
+#endif
 			error(_("Extra characters or unrecognized argument."));
 			return true;
 		}

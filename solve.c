@@ -74,7 +74,9 @@ solve_espace (
 #else
 		error(_("Please enter an equation to solve, or a command like \"help\"."));
 #endif
+#if	!LIBRARY
 		printf(_("Solve failed for equation space #%d.\n"), have + 1);
+#endif
 		return false;
 	}
 	blt(save_save, jmp_save, sizeof(jmp_save));
@@ -101,7 +103,9 @@ solve_espace (
 	}
 	blt(jmp_save, save_save, sizeof(jmp_save));
 	if (rv <= 0) {
+#if	!LIBRARY
 		printf(_("Solve failed for equation space #%d.\n"), have + 1);
+#endif
 	} else {
 		debug_string(0, _("Solve successful:"));
 	}
@@ -637,6 +641,8 @@ zero_simp:
 						fprintf(gfp, _("Removing possible solution: \""));
 						list_proc(b1, 1, false);
 						fprintf(gfp, " = 0\".\n");
+#else
+						warning(_("Possible solution 0 for the solve variable was removed."));
 #endif
 					} else {
 						debug_string(1, _("Juggling..."));
