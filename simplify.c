@@ -1284,7 +1284,9 @@ calc (
 		} else {
 			d -= k2;
 		}
-		if (fabs(d) < d1)
+/* Ignore accumulated round-off, but the difference of two integers is exact. */
+		if (fabs(d) < d1 && !(fabs(*k1p) <= MAX_K_INTEGER && fabs(k2) <= MAX_K_INTEGER
+		    && fmod(*k1p, 1.0) == 0.0 && fmod(k2, 1.0) == 0.0))
 			d = 0.0;
 		if (op1 == 0) {
 			*k1p = d;
