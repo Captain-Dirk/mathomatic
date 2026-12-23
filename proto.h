@@ -286,6 +286,7 @@ int rationalize(token_type *equation, int *np);
 /* solve.c */
 int solve_espace(int want, int have);
 int solve_sub(token_type *wantp, int wantn, token_type *leftp, int *leftnp, token_type *rightp, int *rightnp);
+int remove_false_roots(int en, int orig, long v);
 /* super.c */
 void group_proc(token_type *equation, int *np);
 int fractions_and_group(token_type *equation, int *np);

@@ -26,6 +26,20 @@ George Gesslein II, P.O. Box 224, Lansing, NY  14882-0224  USA.
 
 #define	MAX_RAISE_POWER	20	/* Maximum number of times to increase power in solve function. */
 
+#define	MAX_BRANCH_SIGNS	4	/* Maximum number of sign variables handled in remove_false_roots(). */
+#define	MAX_BRANCH_VARS		100	/* Maximum number of variables handled in remove_false_roots(). */
+#define	BRANCH_SAMPLES		64	/* Number of points at which each solution is tried. */
+
+typedef struct {		/* a floating point number and a bound for its rounding error */
+	double	value;
+	double	error;
+} approx_type;
+
+typedef struct {		/* a variable and its numerical value */
+	long		v;
+	approx_type	d;
+} var_value_type;
+
 static int solve_recurse(token_type *wantp, int wantn, token_type *leftp, int *leftnp, token_type *rightp, int *rightnp);
 static int increase(double d, long v);
 static int poly_solve(long v);
@@ -1480,4 +1494,401 @@ flip (
 	side2p->kind = OPERATOR;
 	side2p->token.operatr = DIVIDE;
 	return true;
+}
+
+/*
+ * Numerically evaluate one operator for eval_expr() below.
+ *
+ * The value is NaN if there is no real result.
+ */
+static approx_type
+eval_operator (approx_type a, int op, approx_type b)
+{
+	approx_type	r;
+	double		numerator, denominator, d;
+
+	r.value = NAN;
+	r.error = INFINITY;
+	switch (op) {
+	case PLUS:
+		r.value = a.value + b.value;
+		r.error = a.error + b.error;
+		break;
+	case MINUS:
+		r.value = a.value - b.value;
+		r.error = a.error + b.error;
+		break;
+	case TIMES:
+		r.value = a.value * b.value;
+		r.error = fabs(a.value) * b.error + fabs(b.value) * a.error + a.error * b.error;
+		break;
+	case DIVIDE:
+	case IDIVIDE:
+	case MODULUS:
+		r.value = a.value / b.value;
+		if (fabs(b.value) > b.error)
+			r.error = (a.error + fabs(r.value) * b.error) / (fabs(b.value) - b.error);
+		if (op == DIVIDE)
+			break;
+		d = r.value - floor(r.value);
+		if (min(d, 1.0 - d) <= r.error + DBL_EPSILON * fabs(r.value))
+			r.error = INFINITY;	/* too close to a jump */
+		else
+			r.error = 0.0;
+		if (op == IDIVIDE) {
+			r.value = trunc(r.value);
+			break;
+		}
+		r.error += a.error + fabs(r.value) * b.error;
+		r.value = fmod(a.value, b.value);
+		if (modulus_mode && r.value < 0.0)
+			r.value += fabs(b.value);
+		if (modulus_mode == 1 && b.value < 0.0 && r.value > 0.0)
+			r.value += b.value;
+		break;
+	case POWER:
+		d = 1.0;
+		if (a.value < 0.0 && fmod(b.value, 1.0) != 0.0) {
+			if (f_to_fraction(b.value, &numerator, &denominator) && fmod(denominator, 2.0) == 1.0) {
+				/* odd roots of negative numbers are real */
+				if (fmod(numerator, 2.0) != 0.0)
+					d = -1.0;
+				a.value = -a.value;
+			} else if (-a.value <= a.error) {
+				a.value = 0.0;		/* might be positive */
+			} else {
+				break;
+			}
+		}
+		r.value = d * pow(a.value, b.value);
+		if (fabs(a.value) > 2.0 * a.error) {
+			r.error = 2.0 * fabs(r.value * b.value) * a.error / fabs(a.value);
+			if (b.error > 0.0)
+				r.error += fabs(r.value * log(fabs(a.value))) * b.error;
+		} else if (b.value > 0.0) {
+			r.error = pow(fabs(a.value) + a.error, b.value);
+		}
+		break;
+	case FACTORIAL:
+		r.value = tgamma(a.value + 1.0);
+		r.error = 2.0 * fabs(r.value * log(fabs(a.value) + 2.0)) * a.error;
+		break;
+	}
+	r.error += 4.0 * DBL_EPSILON * fabs(r.value);
+	return r;
+}
+
+/*
+ * Numerically evaluate an expression in the real numbers.
+ *
+ * The value is NaN if there is no real result or a variable has no value.
+ */
+static approx_type
+eval_expr (
+    token_type *p1,		/* expression pointer */
+    int n,			/* length of expression */
+    var_value_type *values,	/* values of the variables */
+    int n_values		/* number of values */
+)
+{
+	int		i, start, op, level;
+	approx_type	d, d2;
+
+	if (n == 1) {
+		d.value = NAN;
+		d.error = INFINITY;
+		if (p1->kind == CONSTANT) {
+			d.value = p1->token.constant;
+		} else if (p1->kind == VARIABLE && !var_is_const(p1->token.variable, &d.value)) {
+			for (i = 0; i < n_values; i++) {
+				if (values[i].v == p1->token.variable)
+					return values[i].d;
+			}
+			return d;
+		}
+		d.error = DBL_EPSILON * fabs(d.value);
+		return d;
+	}
+	level = min_level(p1, n);
+	for (i = 1; i < n && p1[i].level > level; i += 2)
+		;
+	d = eval_expr(p1, i, values, n_values);
+	while (i < n) {
+		op = p1[i].token.operatr;
+		start = i + 1;
+		for (i += 2; i < n && p1[i].level > level; i += 2)
+			;
+		d2.value = d2.error = 0.0;
+		if (op != FACTORIAL)
+			d2 = eval_expr(&p1[start], i - start, values, n_values);
+		d = eval_operator(d, op, d2);
+	}
+	return d;
+}
+
+/*
+ * Evaluate the difference of both sides of an equation with the solve variable,
+ * which comes first in "values", set to "d".
+ *
+ * Return the size of both sides in "*sizep".
+ */
+static approx_type
+eval_difference (int en, approx_type d, var_value_type *values, int n_values, double *sizep)
+{
+	approx_type	left, right;
+
+	values[0].d = d;
+	left = eval_expr(lhs[en], n_lhs[en], values, n_values);
+	right = eval_expr(rhs[en], n_rhs[en], values, n_values);
+	*sizep = fabs(left.value) + fabs(right.value);
+	return eval_operator(left, MINUS, right);
+}
+
+/*
+ * Test if a number solves an equation, given the values of all other variables.
+ *
+ * Return 1 if it does, -1 if it certainly doesn't, 0 if unknown,
+ * or 2 if the equation has no real value there.
+ */
+static int
+test_root (int en, approx_type root, var_value_type *values, int n_values)
+{
+	approx_type	diff, near_root, near_diff[2];
+	double		size, ratio;
+	int		i, j;
+	int		result = 0, real = false, r;
+
+	diff = eval_difference(en, root, values, n_values, &size);
+	if (isfinite(diff.value) && diff.error <= .01 * size) {
+		if (fabs(diff.value) <= 8.0 * diff.error)
+			return 1;
+		return (fabs(diff.value) > 100.0 * diff.error && fabs(diff.value) > 1.0e-9 * size) ? -1 : 0;
+	}
+	if (diff.value == 0.0 && size == 0.0)
+		return 1;
+/* Something like 0/0.  See if the difference goes to zero when approaching the root from each side: */
+	for (i = -1; i <= 1; i += 2) {
+		for (j = 0; j < 2; j++) {
+			near_root.value = root.value + i * (j ? 1.0e-7 : 1.0e-5) * max(fabs(root.value), 1.0e-3);
+			near_root.error = 0.0;
+			near_diff[j] = eval_difference(en, near_root, values, n_values, &size);
+		}
+		if (!isfinite(near_diff[0].value) || !isfinite(near_diff[1].value))
+			continue;
+		real = true;
+		ratio = fabs(near_diff[1].value) / fabs(near_diff[0].value);
+		if (ratio < .2 && fabs(near_diff[1].value) <= 1.0e-3 * size)
+			r = 1;
+		else if (ratio > .5 && fabs(near_diff[1].value) > 100.0 * near_diff[1].error
+		    && fabs(near_diff[1].value) > 1.0e-9 * size)
+			r = -1;
+		else
+			return 0;
+		if (result && result != r)
+			return 0;
+		result = r;
+	}
+	return real ? result : 2;
+}
+
+/*
+ * Add the variables of an expression that need a value to "values".
+ *
+ * Return false if there are too many.
+ */
+static int
+collect_vars (token_type *p1, int n, var_value_type *values, int *n_valuesp)
+{
+	int	i, j;
+
+	for (i = 0; i < n; i += 2) {
+		if (p1[i].kind != VARIABLE || p1[i].token.variable <= IMAGINARY)
+			continue;
+		for (j = 0; j < *n_valuesp && values[j].v != p1[i].token.variable; j++)
+			;
+		if (j < *n_valuesp)
+			continue;
+		if (j >= MAX_BRANCH_VARS)
+			return false;
+		values[j].v = p1[i].token.variable;
+		values[j].d.value = values[j].d.error = 0.0;
+		(*n_valuesp)++;
+	}
+	return true;
+}
+
+/*
+ * Replace sign*|u| with sign*u, which gives the same set of two solutions,
+ * if this is the only place where sign variable "v" occurs.
+ * The absolute value of "u" is stored as (u^2)^.5.
+ *
+ * Return true if the expression was modified.
+ */
+static int
+remove_signed_abs (token_type *equation, int *np, long v)
+{
+	int	i, j, loc, start, end, level;
+	double	d;
+
+	if (found_var(equation, *np, v) != 1)
+		return false;
+	for (loc = 0; equation[loc].kind != VARIABLE || equation[loc].token.variable != v; loc += 2)
+		;
+	level = equation[loc].level;
+/* find the product that contains the sign variable: */
+	for (start = loc; start > 0 && equation[start-1].level >= level; start--)
+		;
+	for (end = loc + 1; end < *np && equation[end].level >= level; end++)
+		;
+	for (i = start + 1; i < end; i += 2) {
+		if (equation[i].level == level && equation[i].token.operatr != TIMES && equation[i].token.operatr != DIVIDE)
+			return false;
+	}
+/* look at each factor of the product: */
+	for (i = start; i < end; i = j + 1) {
+		for (j = i + 1; j < end && equation[j].level > level; j += 2)
+			;
+/* the factor is from i to j, it must end with ^even)^fraction */
+		if (j - i < 5
+		    || equation[j-2].token.operatr != POWER || equation[j-1].kind != CONSTANT
+		    || equation[j-4].token.operatr != POWER || equation[j-3].kind != CONSTANT
+		    || equation[j-1].level != equation[j-2].level
+		    || equation[j-3].level != equation[j-4].level
+		    || equation[j-4].level <= equation[j-2].level
+		    || min_level(&equation[i], j - i - 2) != equation[j-4].level
+		    || (j - i > 5 && min_level(&equation[i], j - i - 4) <= equation[j-4].level)
+		    || fmod(equation[j-3].token.constant, 2.0) != 0.0)
+			continue;
+		d = equation[j-3].token.constant * equation[j-1].token.constant;
+		if (fabs(fmod(d, 2.0)) != 1.0)
+			continue;
+		equation[j-3].token.constant = d;	/* u^1 will be simplified */
+		blt(&equation[j-2], &equation[j], (*np - j) * sizeof(token_type));
+		*np -= 2;
+		return true;
+	}
+	return false;
+}
+
+/*
+ * Solving can produce roots that do not satisfy the original equation,
+ * because both sides were multiplied by zero or raised to a power.
+ * Try each combination of the sign variables in the solution at many points,
+ * and set the sign variables to the values that are always needed.
+ * A combination is only given up if it certainly fails, considering rounding errors,
+ * at most of the points and works at none, while another one works.
+ *
+ * The solution is in equation space "en", which is solved for variable "v".
+ * The original equation is in equation space "orig".
+ *
+ * Return true if the solution was modified, it needs to be simplified then.
+ */
+int
+remove_false_roots (int en, int orig, long v)
+{
+	var_value_type	values[MAX_BRANCH_VARS+1];
+	long		signs[MAX_BRANCH_SIGNS];
+	int		passed[1 << MAX_BRANCH_SIGNS], failed[1 << MAX_BRANCH_SIGNS], unknown[1 << MAX_BRANCH_SIGNS];
+	int		n_values = 0, n_vars, n_signs = 0;
+	int		i, j, k, n, all_on, all_off;
+	int		modified = false;
+	unsigned long	seed = 1;
+	double		d;
+	approx_type	root;
+
+	if (!solved_equation(en) || lhs[en][0].token.variable != v || n_lhs[orig] <= 0 || n_rhs[orig] <= 0)
+		return false;
+	for (i = 0; i < n_rhs[en]; i += 2) {
+		if (rhs[en][i].kind != VARIABLE || (rhs[en][i].token.variable & VAR_MASK) != SIGN
+		    || var_in_equation(orig, rhs[en][i].token.variable))
+			continue;
+		for (j = 0; j < n_signs && signs[j] != rhs[en][i].token.variable; j++)
+			;
+		if (j < n_signs)
+			continue;
+		if (n_signs >= MAX_BRANCH_SIGNS)
+			return false;
+		signs[n_signs++] = rhs[en][i].token.variable;
+	}
+	if (n_signs == 0)
+		return false;
+	for (j = 0; j < n_signs; j++) {
+		while (remove_signed_abs(rhs[en], &n_rhs[en], signs[j]))
+			modified = true;
+	}
+/* The solve variable and the sign variables of the solution come first in values[]. */
+	values[n_values++].v = v;
+	for (j = 0; j < n_signs; j++)
+		values[n_values++].v = signs[j];
+	n_vars = n_values;
+	if (!collect_vars(lhs[orig], n_lhs[orig], values, &n_values)
+	    || !collect_vars(rhs[orig], n_rhs[orig], values, &n_values)
+	    || !collect_vars(rhs[en], n_rhs[en], values, &n_values))
+		return modified;
+	n = 1 << n_signs;
+	CLEAR_ARRAY(passed);
+	CLEAR_ARRAY(failed);
+	CLEAR_ARRAY(unknown);
+	for (k = 0; k < BRANCH_SAMPLES; k++) {
+		for (i = n_vars; i < n_values; i++) {
+/* Reproducible pseudo-random numbers from .05 to 20, or .001 to 100000 in every fourth sample, */
+/* with either sign in every other sample: */
+			seed = (seed * 1103515245UL + 12345UL) & 0x7fffffffUL;
+			d = (double) (seed >> 8) / (double) (0x7fffffffUL >> 8);
+			d = (k % 4 >= 2 && k % 8 < 4) ? .001 * pow(1.0e8, d) : .05 * pow(400.0, d);
+			seed = (seed * 1103515245UL + 12345UL) & 0x7fffffffUL;
+			if ((k & 1) && ((seed >> 16) & 1))
+				d = -d;
+			if (is_integer_var(values[i].v))
+				d = ceil(d);
+			else if ((values[i].v & VAR_MASK) == SIGN)
+				d = ((seed >> 17) & 1) ? 1.0 : -1.0;
+			values[i].d.value = d;
+			values[i].d.error = 0.0;
+		}
+		for (j = 0; j < n; j++) {
+			for (i = 0; i < n_signs; i++) {
+				values[1+i].d.value = ((j >> i) & 1) ? 1.0 : -1.0;
+				values[1+i].d.error = 0.0;
+			}
+			root = eval_expr(rhs[en], n_rhs[en], values, n_values);
+			if (!isfinite(root.value))
+				continue;	/* no real solution at this point */
+			switch (test_root(orig, root, values, n_values)) {
+			case 1:
+				passed[j]++;
+				break;
+			case -1:
+				failed[j]++;
+				break;
+			case 0:
+				unknown[j]++;
+				break;
+			}
+		}
+	}
+	errno = 0;
+	all_on = all_off = n - 1;
+	for (j = k = 0; j < n; j++) {
+		if (passed[j] || failed[j] < BRANCH_SAMPLES / 8 || failed[j] < unknown[j]) {
+			all_on &= j;
+			all_off &= ~j;
+			k += (passed[j] != 0);
+		}
+	}
+	if (k == 0)
+		return modified;	/* nothing is known to be a solution */
+	for (i = 0; i < n_signs; i++) {
+		if (((all_on | all_off) >> i) & 1) {
+			for (j = 0; j < n_rhs[en]; j += 2) {
+				if (rhs[en][j].kind == VARIABLE && rhs[en][j].token.variable == signs[i]) {
+					rhs[en][j].kind = CONSTANT;
+					rhs[en][j].token.constant = ((all_on >> i) & 1) ? 1.0 : -1.0;
+				}
+			}
+			modified = true;
+			debug_string(0, _("Removed a root that does not satisfy the original equation."));
+		}
+	}
+	return modified;
 }

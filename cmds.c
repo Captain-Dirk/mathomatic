@@ -611,6 +611,9 @@ solve_command (char *cp)
 			}
 			if (solve_sub(&want, 1, lhs[cur_equation], &n_lhs[cur_equation], rhs[cur_equation], &n_rhs[cur_equation]) > 0) {
 				simpa_repeat(cur_equation, true, false);	/* Solve result should be quick simplified. */
+				if (want.kind == VARIABLE && remove_false_roots(cur_equation, i, want.token.variable)) {
+					simpa_repeat(cur_equation, true, false);
+				}
 				last_solve_successful = true;
 				debug_string(0, _("Solve and \"repeat simplify quick\" successful:"));
 				if (!return_result(cur_equation)) {		/* Display the simplified solve result. */
