@@ -221,6 +221,8 @@ localization, ...).
 - [`doc/quickrefcard.html`](doc/quickrefcard.html) — printable quick reference
 - `mathomatic.1`, `rmath.1`, `lib/matho_*.3` — man pages
 - `examples/`, `tests/` — annotated example scripts, doubling as the test suite
+- `tests/codegen_test.sh`, `tests/lib_test.sh` — tests of the generated code and of
+  the library; the latter keeps a score of how many relations are solved correctly
 - `help` / `help examples` — built into the program itself
 
 ## License and provenance

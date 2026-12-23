@@ -502,3 +502,42 @@ CHANGES MADE TO MATHOMATIC 16.0.5 TO BRING IT UP TO VERSION 17.0.0:
            cache keys of programs that store generated output.
 
 Mathomatic version 17.0.0, first release of the continuation fork.
+
+CHANGES MADE TO MATHOMATIC 17.0.0 TO BRING IT UP TO THE NEXT VERSION:
+
+12/23/26 - Bug fixes for use as an embedded solver.
+
+           Wrong results:
+           "solve verify" and "solve verifiable" remove roots that do not
+           satisfy the original equation, like a=b for p=(a^2-b^2)/(a-b),
+           and return a sign*|x| result as sign*x;
+           the difference of two integers is exact, it was rounded to 0
+           when small in comparison;
+           two numbers in a row ("1 234.5", "1.2.3") are an error,
+           they were multiplied;
+           generated code truncates for the // operator, and computes real
+           odd roots of negative numbers, not only cube roots;
+           generated code and library results have as many digits as needed
+           to read back as exactly the same number, up to 17;
+           numbers are read and written with a decimal point in any locale;
+           running out of "sign" variables is an error, the last one was
+           used repeatedly.
+
+           An equation that can't be solved is left unchanged, also when
+           "solve verifiable" fails or the solve is aborted.
+
+           Symbolic Math Library:
+           matho_init() leaves the SIGFPE signal handler alone; the library
+           handler made integer division by zero loop forever;
+           added matho_limit() and matho_abort(), and a default effort
+           limit, as some small equations take practically forever;
+           matho_parse() reports an error if anything follows a semicolon
+           or line break, instead of ignoring it;
+           a removed solution of 0 is reported by matho_warning();
+           solving writes nothing to stdout any more, and a failed solve
+           always has an error message.
+
+           Added "tests/lib_test.sh" to test the library. It also solves a
+           fixed set of typical and random relations, checks every root and
+           the generated code numerically, and fails if the score is worse
+           than the last one recorded in "tests/lib_score.txt".
