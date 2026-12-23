@@ -112,6 +112,10 @@ main(void)
 	/* roots */
 	expect("P=(A^2-B^2)/(A-B)", "solve verifiable A", NULL, "A = P - B");
 	expect("Y=((365*(D-A))^2-4)/(365*(D-A)-2)", "solve verifiable D", NULL, "D = A + (Y/365) - (2/365)");
+	check("a root that is only valid for Y < 2*S is kept", parse("Y=((A/2+D^2)^2-S^2)/(A/2+D^2-S)")
+	    && run(0, "solve verifiable D") && strstr(result, "*sign)") && strstr(result, "sign0"));
+	check("two signs that are always opposite are tied together", parse("Y=((B^2-C^2)/(B-C))^2*C")
+	    && run(0, "solve verifiable B") && strstr(result, "sign") && !strstr(result, "sign0"));
 	check("both valid roots are kept despite cancellation", parse("Y=(A+D-365*365)*(D+B)*(S-365)")
 	    && run(0, "solve verifiable D") && strstr(result, "sign"));
 	expect("Y=(X-5)^2", "solve verifiable X", NULL, "X = ((Y^(1/2))*sign) + 5");

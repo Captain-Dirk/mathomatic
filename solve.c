@@ -28,7 +28,9 @@ George Gesslein II, P.O. Box 224, Lansing, NY  14882-0224  USA.
 
 #define	MAX_BRANCH_SIGNS	4	/* Maximum number of sign variables handled in remove_false_roots(). */
 #define	MAX_BRANCH_VARS		100	/* Maximum number of variables handled in remove_false_roots(). */
-#define	BRANCH_SAMPLES		64	/* Number of points at which each solution is tried. */
+#define	BRANCH_SAMPLES		4000	/* Maximum number of points at which each solution is tried. */
+#define	BRANCH_FAILURES		100	/* Number of points at which a solution has to fail to be removed. */
+#define	BRANCH_WORK		3000000	/* Maximum number of tokens to evaluate in remove_false_roots(). */
 
 typedef struct {		/* a floating point number and a bound for its rounding error */
 	double	value;
@@ -1782,7 +1784,11 @@ remove_signed_abs (token_type *equation, int *np, long v)
  * Try each combination of the sign variables in the solution at many points,
  * and set the sign variables to the values that are always needed.
  * A combination is only given up if it certainly fails, considering rounding errors,
- * at most of the points and works at none, while another one works.
+ * at BRANCH_FAILURES points and works at none, while another one works.
+ *
+ * Some combinations only work where the variables are in a certain relation, like y < 2*s.
+ * To find these, every other point is one that has a solution: if the original equation
+ * is solved for some variable, that is calculated from random values of all others.
  *
  * The solution is in equation space "en", which is solved for variable "v".
  * The original equation is in equation space "orig".
@@ -1797,9 +1803,14 @@ remove_false_roots (int en, int orig, long v)
 	int		passed[1 << MAX_BRANCH_SIGNS], failed[1 << MAX_BRANCH_SIGNS], unknown[1 << MAX_BRANCH_SIGNS];
 	int		n_values = 0, n_vars, n_signs = 0;
 	int		i, j, k, n, all_on, all_off;
+	int		equal[MAX_BRANCH_SIGNS], opposite[MAX_BRANCH_SIGNS];
+	token_type	replacement[3];
 	int		modified = false;
+	int		given = 0;	/* index in values[] of the variable the original equation is solved for */
+	token_type	*given_p = NULL;	/* the expression it is equal to */
+	int		given_n = 0;
 	unsigned long	seed = 1;
-	double		d;
+	double		d, scale = 1.0, work = 0.0;
 	approx_type	root;
 
 	if (!solved_equation(en) || lhs[en][0].token.variable != v || n_lhs[orig] <= 0 || n_rhs[orig] <= 0)
@@ -1835,13 +1846,45 @@ remove_false_roots (int en, int orig, long v)
 	CLEAR_ARRAY(passed);
 	CLEAR_ARRAY(failed);
 	CLEAR_ARRAY(unknown);
-	for (k = 0; k < BRANCH_SAMPLES; k++) {
-		for (i = n_vars; i < n_values; i++) {
-/* Reproducible pseudo-random numbers from .05 to 20, or .001 to 100000 in every fourth sample, */
+	for (i = n_vars; i < n_values; i++) {
+		if (n_lhs[orig] == 1 && lhs[orig][0].kind == VARIABLE && lhs[orig][0].token.variable == values[i].v
+		    && found_var(rhs[orig], n_rhs[orig], values[i].v) == 0) {
+			given = i;
+			given_p = rhs[orig];
+			given_n = n_rhs[orig];
+		} else if (n_rhs[orig] == 1 && rhs[orig][0].kind == VARIABLE && rhs[orig][0].token.variable == values[i].v
+		    && found_var(lhs[orig], n_lhs[orig], values[i].v) == 0) {
+			given = i;
+			given_p = lhs[orig];
+			given_n = n_lhs[orig];
+		}
+	}
+	for (k = 0; k < BRANCH_SAMPLES && work < BRANCH_WORK; k++) {
+/* Done when each combination is known to work or to fail: */
+		for (j = 0; j < n && (passed[j] || (failed[j] >= BRANCH_FAILURES && failed[j] >= unknown[j])); j++)
+			;
+		if (j >= n)
+			break;
+		for (i = 0; i < n_values; i++) {
+			if (i > 0 && i < n_vars)
+				continue;
+/* Reproducible pseudo-random numbers: from .05 to 20, from .001 to 100000, or all of similar size, */
 /* with either sign in every other sample: */
 			seed = (seed * 1103515245UL + 12345UL) & 0x7fffffffUL;
 			d = (double) (seed >> 8) / (double) (0x7fffffffUL >> 8);
-			d = (k % 4 >= 2 && k % 8 < 4) ? .001 * pow(1.0e8, d) : .05 * pow(400.0, d);
+			switch ((k / 4) % 4) {
+			case 1:
+				d = .001 * pow(1.0e8, d);
+				break;
+			case 3:
+				if (i == 0)
+					scale = .05 * pow(400.0, d);
+				d = scale * (.25 + 2.0 * d);
+				break;
+			default:
+				d = .05 * pow(400.0, d);
+				break;
+			}
 			seed = (seed * 1103515245UL + 12345UL) & 0x7fffffffUL;
 			if ((k & 1) && ((seed >> 16) & 1))
 				d = -d;
@@ -1852,14 +1895,23 @@ remove_false_roots (int en, int orig, long v)
 			values[i].d.value = d;
 			values[i].d.error = 0.0;
 		}
+		if (given && (k & 2)) {
+			root = eval_expr(given_p, given_n, values, n_values);
+			work += given_n;
+			if (!isfinite(root.value))
+				continue;
+			values[given].d.value = root.value;
+		}
 		for (j = 0; j < n; j++) {
 			for (i = 0; i < n_signs; i++) {
 				values[1+i].d.value = ((j >> i) & 1) ? 1.0 : -1.0;
 				values[1+i].d.error = 0.0;
 			}
 			root = eval_expr(rhs[en], n_rhs[en], values, n_values);
+			work += n_rhs[en];
 			if (!isfinite(root.value))
 				continue;	/* no real solution at this point */
+			work += n_lhs[orig] + n_rhs[orig];
 			switch (test_root(orig, root, values, n_values)) {
 			case 1:
 				passed[j]++;
@@ -1875,26 +1927,54 @@ remove_false_roots (int en, int orig, long v)
 	}
 	errno = 0;
 	all_on = all_off = n - 1;
+	for (i = 0; i < n_signs; i++) {
+		equal[i] = opposite[i] = n - 1;
+	}
 	for (j = k = 0; j < n; j++) {
-		if (passed[j] || failed[j] < BRANCH_SAMPLES / 8 || failed[j] < unknown[j]) {
+		if (passed[j] || failed[j] < BRANCH_FAILURES || failed[j] < unknown[j]) {
 			all_on &= j;
 			all_off &= ~j;
+			for (i = 0; i < n_signs; i++) {
+				equal[i] &= ((j >> i) & 1) ? j : ~j;
+				opposite[i] &= ((j >> i) & 1) ? ~j : j;
+			}
 			k += (passed[j] != 0);
 		}
 	}
 	if (k == 0)
 		return modified;	/* nothing is known to be a solution */
 	for (i = 0; i < n_signs; i++) {
-		if (((all_on | all_off) >> i) & 1) {
-			for (j = 0; j < n_rhs[en]; j += 2) {
-				if (rhs[en][j].kind == VARIABLE && rhs[en][j].token.variable == signs[i]) {
-					rhs[en][j].kind = CONSTANT;
-					rhs[en][j].token.constant = ((all_on >> i) & 1) ? 1.0 : -1.0;
+/* Replace the sign variable by its value, or by a previous sign variable that always is the same or the opposite: */
+		replacement[0] = one_token;
+		k = 0;
+		if ((all_on >> i) & 1) {
+			k = 1;
+		} else if ((all_off >> i) & 1) {
+			k = -1;
+		} else {
+			for (j = 0; j < i && k == 0; j++) {
+				if ((equal[i] >> j) & 1)
+					k = 1;
+				else if ((opposite[i] >> j) & 1)
+					k = -1;
+				if (k) {
+					replacement[0].kind = VARIABLE;
+					replacement[0].token.variable = signs[j];
 				}
 			}
-			modified = true;
-			debug_string(0, _("Removed a root that does not satisfy the original equation."));
 		}
+		if (k == 0)
+			continue;
+		replacement[0].level = (k < 0) ? 1 : 0;	/* relative to the variable */
+		replacement[1].level = 1;
+		replacement[1].kind = OPERATOR;
+		replacement[1].token.operatr = TIMES;
+		replacement[2] = one_token;
+		replacement[2].level = 1;
+		replacement[2].token.constant = -1.0;
+		subst_var_with_exp(rhs[en], &n_rhs[en], replacement, (k < 0) ? 3 : 1, signs[i]);
+		modified = true;
+		debug_string(0, _("Removed a root that does not satisfy the original equation."));
 	}
 	return modified;
 }
