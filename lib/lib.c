@@ -33,7 +33,6 @@ matho_init(void)
 	if (!init_mem()) {
 		return false;
 	}
-	signal(SIGFPE, fphandler);	/* handle floating point exceptions, currently ignored */
 	return true;
 }
 
@@ -310,14 +309,4 @@ EXPORT const char *
 matho_warning(void)
 {
   return warning_str;
-}
-
-/*
- * Floating point exception handler.
- * Usually doesn't work in most operating systems, so just ignore it.
- */
-void _cdecl
-fphandler(int sig)
-{
-/*	error(_("Floating point exception.")); */
 }
