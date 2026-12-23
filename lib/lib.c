@@ -204,6 +204,7 @@ matho_process(char *input, char **outputp)
  * so that variables are not ever confused with commands.
  * In fact, this function is currently set to only allow
  * entry and storage of expressions and equations.
+ * It is an error if anything follows a semicolon or line break.
  *
  * Returns true (non-zero) if successful.
  */
@@ -238,7 +239,13 @@ matho_parse(char *input, char **outputp)
 		free(input);
 		return false;
 	}
-	set_error_level(input);
+	if (set_error_level(input)) {
+		error(_("Only one relation is allowed, but there is more after \";\" or a line break."));
+		if (outputp)
+			*outputp = (char *) error_str;
+		free(input);
+		return false;
+	}
 	i = next_espace();
 #if	1	/* Leave this as 1 if you want to be able to enter single variable or constant expressions with no solving or selecting. */
 	rv = parse(i, input);	/* All set auto options ignored. */

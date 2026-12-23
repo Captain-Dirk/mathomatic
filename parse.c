@@ -826,14 +826,17 @@ remove_trailing_spaces (char *cp)
  * This should be called for all line input.
  * Set point_flag to true if pointing to the input error will work for the passed string.
  * Truncate string to the actual content.
+ *
+ * Return true if anything but white space was cut off.
  */
-void
+int
 set_error_level (
     char *cp	/* input string */
 )
 {
 	char	*cp1;
 	int	len;
+	int	cut = false;
 
 	point_flag = true;
 /* handle comments, line breaks, and the DOS EOF character (control-Z) by truncating the string where found */
@@ -851,15 +854,17 @@ set_error_level (
 		break;
 	}
 	if (cp1) {
+		cut = (cp1[strspn(cp1, "; \t\f\n\r\032")] != '\0');
 		*cp1 = '\0';
 	}
 	remove_trailing_spaces(cp);
 /* set point_flag to false if non-printable characters encountered */
 	for (cp1 = cp; *cp1; cp1++) {
-		if (!isprint(*cp1)) {
+		if (!isprint((unsigned char) *cp1)) {
 			point_flag = false;
 		}
 	}
+	return cut;
 }
 
 /*
