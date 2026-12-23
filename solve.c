@@ -26,6 +26,7 @@ George Gesslein II, P.O. Box 224, Lansing, NY  14882-0224  USA.
 
 #define	MAX_RAISE_POWER	20	/* Maximum number of times to increase power in solve function. */
 
+static int solve_recurse(token_type *wantp, int wantn, token_type *leftp, int *leftnp, token_type *rightp, int *rightnp);
 static int increase(double d, long v);
 static int poly_solve(long v);
 static int g_of_f(int op, token_type *operandp, token_type *side1p, int *side1np, token_type *side2p, int *side2np);
@@ -108,9 +109,62 @@ solve_espace (
  * Returns 0 on failure.  Might succeed at a numeric solve.
  * Returns -1 if solving for a variable and the equation is an identity.
  * Returns -2 if unsolvable in all realms.
+ *
+ * Unless successful, the passed equation is left unchanged,
+ * so it can be solved for another variable.
  */
 int
 solve_sub (
+    token_type *wantp,	/* expression to solve for */
+    int wantn,		/* length of expression to solve for */
+    token_type *leftp,	/* LHS of equation */
+    int *leftnp,	/* pointer to length of LHS */
+    token_type *rightp,	/* RHS of equation */
+    int *rightnp	/* pointer to length of RHS */
+)
+{
+	const int	n_left = max(*leftnp, 0), n_right = max(*rightnp, 0);
+	token_type	*saved;		/* copy of the equation */
+	jmp_buf		save_save;
+	int		i;
+	int		rv = 0;
+
+	saved = (token_type *) malloc((n_left + n_right + 1) * sizeof(token_type));
+	if (saved == NULL) {
+		error(_("Out of memory (can't malloc(3))."));
+		return false;
+	}
+	blt(saved, leftp, n_left * sizeof(token_type));
+	blt(&saved[n_left], rightp, n_right * sizeof(token_type));
+	blt(save_save, jmp_save, sizeof(jmp_save));
+	if ((i = setjmp(jmp_save)) == 0) {
+		rv = solve_recurse(wantp, wantn, leftp, leftnp, rightp, rightnp);
+	}
+	blt(jmp_save, save_save, sizeof(jmp_save));
+	if (i != 0 || rv <= 0) {
+		blt(leftp, saved, n_left * sizeof(token_type));
+		*leftnp = n_left;
+		blt(rightp, &saved[n_left], n_right * sizeof(token_type));
+		*rightnp = n_right;
+	}
+	free(saved);
+	if (i != 0) {
+		longjmp(jmp_save, i);
+	}
+#if	LIBRARY
+	if (rv <= 0 && error_str == NULL) {
+		error(_("Unable to solve for the variable."));
+	}
+#endif
+	return rv;
+}
+
+/*
+ * The solve routine proper, see solve_sub() above.
+ * Might destroy the passed equation when not successful.
+ */
+static int
+solve_recurse (
     token_type *wantp,	/* expression to solve for */
     int wantn,		/* length of expression to solve for */
     token_type *leftp,	/* LHS of equation */
@@ -158,7 +212,7 @@ solve_sub (
 			if (wantp[0].kind == VARIABLE) {
 				v = wantp[0].token.variable;
 			}
-			if (solve_sub(&zero_token, 1, rightp, rightnp, leftp, leftnp) <= 0)
+			if (solve_recurse(&zero_token, 1, rightp, rightnp, leftp, leftnp) <= 0)
 				return false;
 			n_tlhs = *leftnp;
 			blt(tlhs, leftp, n_tlhs * sizeof(*leftp));
@@ -621,7 +675,7 @@ zero_simp:
 				blt(leftp, tlhs, n_tlhs * sizeof(*leftp));
 				*rightnp = n_trhs;
 				blt(rightp, trhs, n_trhs * sizeof(*rightp));
-				if (solve_sub(&zero_token, 1, leftp, leftnp, rightp, rightnp) <= 0)
+				if (solve_recurse(&zero_token, 1, leftp, leftnp, rightp, rightnp) <= 0)
 					return false;
 				if (zero_solved) {
 					qtries++;

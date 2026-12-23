@@ -435,8 +435,57 @@ version_report(void)
 	return true;
 }
 
+static token_type	*saved_tokens;		/* copy of both sides of an equation */
+static int		n_saved_lhs, n_saved_rhs;
+static int		saved_en;		/* equation space it came from, or -1 */
+static int		solve_temp_en;		/* equation space used temporarily by the solve command, or -1 */
+
+static int solve_command(char *cp);
+
+/*
+ * Remember the equation in equation space "en" for restore_equation().
+ *
+ * Return false if not enough memory.
+ */
+static int
+save_equation (int en)
+{
+	if (saved_tokens)
+		free(saved_tokens);
+	saved_en = -1;
+	n_saved_lhs = n_lhs[en];
+	n_saved_rhs = n_rhs[en];
+	saved_tokens = (token_type *) malloc((n_saved_lhs + n_saved_rhs + 1) * sizeof(token_type));
+	if (saved_tokens == NULL) {
+		error(_("Out of memory (can't malloc(3))."));
+		return false;
+	}
+	blt(saved_tokens, lhs[en], n_saved_lhs * sizeof(token_type));
+	blt(&saved_tokens[n_saved_lhs], rhs[en], n_saved_rhs * sizeof(token_type));
+	saved_en = en;
+	return true;
+}
+
+/*
+ * Put the equation remembered by save_equation() back, if there is one.
+ */
+static void
+restore_equation (void)
+{
+	if (saved_en < 0)
+		return;
+	n_lhs[saved_en] = n_saved_lhs;
+	blt(lhs[saved_en], saved_tokens, n_saved_lhs * sizeof(token_type));
+	n_rhs[saved_en] = n_saved_rhs;
+	blt(rhs[saved_en], &saved_tokens[n_saved_lhs], n_saved_rhs * sizeof(token_type));
+	saved_en = -1;
+}
+
 /*
  * The solve command.
+ *
+ * A solution that fails the "verifiable" option is not kept,
+ * the equation is left as it was then.
  *
  * Return 0 on solve failure for any equation which a solve was requested, or something was not verifiable,
  * with the "solve verifiable" option.
@@ -446,6 +495,31 @@ version_report(void)
  */
 int
 solve_cmd (char *cp)
+{
+	jmp_buf	save_save;
+	int	i;
+	int	rv = 0;
+
+	saved_en = -1;
+	solve_temp_en = -1;
+	blt(save_save, jmp_save, sizeof(jmp_save));
+	if ((i = setjmp(jmp_save)) == 0) {
+		rv = solve_command(cp);
+	}
+	blt(jmp_save, save_save, sizeof(jmp_save));
+	if (i != 0) {	/* aborted, clean up and pass it on */
+		restore_equation();
+		if (solve_temp_en >= 0) {
+			n_lhs[solve_temp_en] = 0;
+			n_rhs[solve_temp_en] = 0;
+		}
+		longjmp(jmp_save, i);
+	}
+	return rv;
+}
+
+static int
+solve_command (char *cp)
 {
 	int		i, j, k;
 	int		start, stop;
@@ -470,6 +544,7 @@ solve_cmd (char *cp)
 		return false;
 	}
 	i = next_espace();
+	solve_temp_en = i;
 	repeat_flag = true;
 	if (strcmp_tospace(cp, "verify") == 0) {
 		verify_flag = 1;
@@ -509,6 +584,7 @@ solve_cmd (char *cp)
 			continue;
 		}
 		last_solve_successful = false;
+		saved_en = -1;
 		cur_equation = k;
 
 		did_something = true;
@@ -530,6 +606,9 @@ solve_cmd (char *cp)
 				fprintf(gfp, "identity verification...\n");
 			}
 			copy_espace(cur_equation, i);
+			if (verify_flag == 2 && !save_equation(cur_equation)) {
+				goto fail;
+			}
 			if (solve_sub(&want, 1, lhs[cur_equation], &n_lhs[cur_equation], rhs[cur_equation], &n_rhs[cur_equation]) > 0) {
 				simpa_repeat(cur_equation, true, false);	/* Solve result should be quick simplified. */
 				last_solve_successful = true;
@@ -540,6 +619,12 @@ solve_cmd (char *cp)
 				if (want.kind == VARIABLE) {
 					if (!solved_equation(cur_equation) || lhs[cur_equation][0].token.variable != want.token.variable) {
 						error(_("Result not a properly solved equation, so cannot verify."));
+						if (verify_flag == 2) {
+							restore_equation();
+							rv = 0;
+						} else if (rv) {
+							rv = 2;
+						}
 						continue;
 					}
 					if (pre_v && pre_v == want.token.variable) {
@@ -575,8 +660,12 @@ check_result:
 						fprintf(gfp, _("Solution verified.\n"));
 					if (contains_infinity) {
 						error(_("Solution might be incorrect because it contains infinity or NaN."));
-						if (rv)
+						if (verify_flag == 2) {
+							restore_equation();
+							rv = 0;
+						} else if (rv) {
 							rv = 2;
+						}
 					}
 				} else {
 					if (!contains_infinity && once_through < 2) {
@@ -596,10 +685,12 @@ check_result:
 						else
 							error(_("Unable to verify solution."));
 					}
-					if (verify_flag == 2)
+					if (verify_flag == 2) {
+						restore_equation();
 						rv = 0;
-					else if (rv)
+					} else if (rv) {
 						rv = 2;
+					}
 				}
 			} else {
 				printf(_("Solve failed for equation space #%d.\n"), cur_equation + 1);
