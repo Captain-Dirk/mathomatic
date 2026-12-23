@@ -41,6 +41,8 @@ George Gesslein II, P.O. Box 224, Lansing, NY  14882-0224  USA.
 #define PATH_MAX	4096
 #endif
 
+#define	EXACT_DIGITS	17		/* number of digits needed to print any double so that it reads back exactly */
+#define	DEFAULT_PRECISION	14	/* default number of digits displayed */
 #define	MAX_K_INTEGER	1.0e15		/* maximum safely representable floating point integer, 15 digits for doubles */
 
 #define always_positive(power)	(fmod((double) (power), 2.0) == 0.0)	/* true if all real numbers raised to "power" result in positive, real numbers */

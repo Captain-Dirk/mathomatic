@@ -109,6 +109,7 @@ George Gesslein II, P.O. Box 224, Lansing, NY  14882-0224  USA.
 #include <string.h>
 #include <errno.h>
 #include <signal.h>
+#include <locale.h>
 
 #ifdef _WIN32
 # define strncasecmp _strnicmp
@@ -146,7 +147,6 @@ George Gesslein II, P.O. Box 224, Lansing, NY  14882-0224  USA.
 
 #if	I18N		/* Internationalization doesn't work yet.  It would need a translation and some work on the code and makefile. */
 #include <libintl.h>	/* Mac OS X doesn't have libintl.h, so define "char *gettext();" then. */
-#include <locale.h>
 #endif
 
 #if	READLINE

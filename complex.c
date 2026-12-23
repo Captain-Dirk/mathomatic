@@ -58,7 +58,7 @@ do_repeat:
 		if ((cp = get_string(buf, sizeof(buf))) == NULL)
 			return false;
 	}
-	root = strtod(cp, &cp);
+	root = str_to_double(cp, &cp);
 	if ((*cp && *cp != ',' && !isspace(*cp)) || !isfinite(root) || root < 0.0 || root > MAX_ROOT || fmod(root, 1.0) != 0.0) {
 		error(_("Root invalid or out of range."));
 		printf(_("Root must be a positive integer less than or equal to %.0f.\n"), MAX_ROOT);
@@ -70,7 +70,7 @@ do_repeat:
 		if ((cp = get_string(buf, sizeof(buf))) == NULL)
 			return false;
 	}
-	c.re = strtod(cp, &cp);
+	c.re = str_to_double(cp, &cp);
 	if (*cp && *cp != ',' && !isspace(*cp)) {
 		error(_("Number expected."));
 		return false;
@@ -81,7 +81,7 @@ do_repeat:
 		if ((cp = get_string(buf, sizeof(buf))) == NULL)
 			return false;
 	}
-	c.im = strtod(cp, &cp);
+	c.im = str_to_double(cp, &cp);
 	if (*cp) {
 		error(_("Number expected."));
 		return false;

@@ -721,7 +721,7 @@ sum_product (
 		if ((cp1 = get_string(buf, sizeof(buf))) == NULL)
 			return false;
 	}
-	start = strtod(cp1, &cp);
+	start = str_to_double(cp1, &cp);
 	if (cp1 == cp || !isfinite(start)) {
 		error(_("Number expected."));
 		return false;
@@ -741,7 +741,7 @@ sum_product (
 		if ((cp1 = get_string(buf, sizeof(buf))) == NULL)
 			return false;
 	}
-	end = strtod(cp1, &cp);
+	end = str_to_double(cp1, &cp);
 	if (cp1 == cp || !isfinite(end)) {
 		error(_("Number expected."));
 		return false;
@@ -756,7 +756,7 @@ sum_product (
 	}
 	if (*cp) {
 		cp1 = cp;
-		step = fabs(strtod(cp1, &cp));
+		step = fabs(str_to_double(cp1, &cp));
 		if (cp1 == cp || !isfinite(step) || step <= 0.0 || step >= MAX_K_INTEGER) {
 			error(_("Invalid step."));
 			return false;
@@ -4080,7 +4080,7 @@ retry:
 			for (; *cp; ) {
 				cp1 = cp = skip_space(cp);
 				errno = 0;
-				ed = d = strtod(cp, &cp);
+				ed = d = str_to_double(cp, &cp);
 				if (cp == cp1 || errno || !isfinite(d)) {
 					goto try_parsing;
 				}
@@ -4089,7 +4089,7 @@ retry:
 					if (*cp == '-') {
 						cp2 = cp = skip_space(++cp);
 						errno = 0;
-						ed = strtod(cp, &cp);
+						ed = str_to_double(cp, &cp);
 						if (cp == cp2 || errno || !isfinite(ed) || (*cp && *cp != ',' && !isspace(*cp))) {
 							goto try_parsing;
 						}

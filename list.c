@@ -256,6 +256,46 @@ trim_zeros (char *buf)
 }
 
 /*
+ * Make the decimal point in a number just printed by snprintf(3) a ".",
+ * whatever locale the program using this code has set.
+ */
+static void
+neutral_point (char *buf)
+{
+	const char	*point = localeconv()->decimal_point;
+	char		*cp;
+	size_t		len;
+
+	if (strcmp(point, ".") == 0 || (cp = strstr(buf, point)) == NULL)
+		return;
+	len = strlen(point);
+	*cp = '.';
+	memmove(cp + 1, cp + len, strlen(cp + len) + 1);
+}
+
+/*
+ * Print "d" to "buf" with at least "digits" and at most "max_digits" significant digits,
+ * stopping when the string reads back as exactly the same value.
+ */
+static void
+format_double (
+    char *buf,
+    size_t size,
+    const char *format,	/* "%.*g" or "%#.*g" */
+    int digits,
+    int max_digits,
+    double d
+)
+{
+	for (;; digits++) {
+		snprintf(buf, size, format, digits, d);
+		neutral_point(buf);
+		if (digits >= max_digits || str_to_double(buf, NULL) == d)
+			break;
+	}
+}
+
+/*
  * Display the expression or equation stored in equation space "n" in single-line format.
  *
  * Return length (number of screen columns) of output line.
@@ -615,8 +655,9 @@ list_string_sub (
 	int	cur_level;
 	char	*cp;
 	int	len = 0;
-	char	buf[500], buf2[500];
+	char	buf[500], buf2[sizeof(buf)+2];
 	int	export_precision;
+	int	max_precision;
 	int	cflag, power_flag;
 
 	cflag = (outflag && (export_flag == 0 || export_flag == 4));
@@ -628,6 +669,12 @@ list_string_sub (
 		export_precision = 20;
 	else
 		export_precision = DBL_DIG;
+	max_precision = precision;
+#if	LIBRARY
+/* Library results are read by programs, so they have to be exact, unless fewer digits were asked for. */
+	if (precision >= DEFAULT_PRECISION)
+		max_precision = EXACT_DIGITS;
+#endif
 	cur_level = min1 = min_level(p1, n);
 	for (i = 0; i < n; i++) {
 		power_flag = false;
@@ -669,25 +716,28 @@ list_string_sub (
 			}
 			if (export_flag == 4) {
 				snprintf(buf, sizeof(buf), "%a", p1[i].token.constant);
+				neutral_point(buf);
 			} else if (export_flag == 3) {
-				snprintf(buf, sizeof(buf), "%#.*g", DBL_DIG, p1[i].token.constant);
+				format_double(buf, sizeof(buf), "%#.*g", DBL_DIG, DBL_DIG, p1[i].token.constant);
 				trim_zeros(buf);
 			} else if (export_flag || high_prec) {
-				snprintf(buf, sizeof(buf), "%.*g", export_precision, p1[i].token.constant);
+				format_double(buf, sizeof(buf), "%.*g", export_precision, export_precision, p1[i].token.constant);
 			} else if (finance_option >= 0) {
 #if	THOUSANDS_SEPARATOR	/* Fails miserably in MinGW and possibly others, displaying nothing but the format string. */
 				snprintf(buf, sizeof(buf), "%'.*f", finance_option, p1[i].token.constant);
 #else
 				snprintf(buf, sizeof(buf), "%.*f", finance_option, p1[i].token.constant);
 #endif
+				neutral_point(buf);
 			} else {
+				format_double(buf, sizeof(buf), "%.*g", min(precision, DBL_DIG), max_precision, p1[i].token.constant);
 				if (p1[i].token.constant < 0.0 && (i + 1) < n && p1[i+1].level == p1[i].level
 				    && (p1[i+1].token.operatr >= POWER)) {
-					snprintf(buf, sizeof(buf), "(%.*g)", precision, p1[i].token.constant);
+					snprintf(buf2, sizeof(buf2), "(%s)", buf);
+					APPEND(buf2);
 				} else {
-					snprintf(buf, sizeof(buf), "%.*g", precision, p1[i].token.constant);
+					APPEND(buf);
 				}
-				APPEND(buf);
 				break;
 			}
 			if (p1[i].token.constant < 0.0) {
@@ -1168,7 +1218,7 @@ list_code (
 			if (int_flag) {
 				snprintf(buf, sizeof(buf), "%.0f", equation[i].token.constant);
 			} else {
-				snprintf(buf, sizeof(buf), "%#.*g", DBL_DIG, equation[i].token.constant);
+				format_double(buf, sizeof(buf), "%#.*g", DBL_DIG, EXACT_DIGITS, equation[i].token.constant);
 				trim_zeros(buf);
 			}
 /* Here we will need to parenthesize negative numbers to make -2**x work the same with Python: */
@@ -1691,6 +1741,7 @@ check_again:
 					len += snprintf(buf, sizeof(buf), "%.*g", precision, p1[i].token.constant);
 				}
 			}
+			neutral_point(buf);
 			if (oflag)
 				APPEND2(buf);
 			break;

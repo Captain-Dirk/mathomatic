@@ -54,7 +54,7 @@ token_type	zero_token,			/* the universal constant 0.0 as an expression */
 		one_token;			/* the universal constant 1.0 as an expression */
 
 /* Set options with their initial values. */
-int		precision = 14;				/* the display precision for doubles (number of digits) */
+int		precision = DEFAULT_PRECISION;			/* the display precision for doubles (number of digits) */
 int		case_sensitive_flag = true;		/* "set case_sensitive" flag */
 int		factor_int_flag;			/* factor integers when displaying expressions */
 #if	LIBRARY && !ROBOT_COMMAND

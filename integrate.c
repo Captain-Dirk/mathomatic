@@ -305,7 +305,7 @@ integrate_cmd (char *cp)
 			}
 		}
 		if (*cp) {
-			integrate_order = strtod(cp, &cp);
+			integrate_order = str_to_double(cp, &cp);
 		}
 		if (!isfinite(integrate_order) || integrate_order <= 0 || fmod(integrate_order, 1.0) != 0.0) {
 			error(_("The order must be a positive integer."));

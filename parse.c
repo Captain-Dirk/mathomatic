@@ -474,7 +474,7 @@ parse_power:
 			}
 			cp1 = cp;
 			errno = 0;
-			d = strtod(cp1, &cp);
+			d = str_to_double(cp1, &cp);
 			if (cp == cp1) {
 				goto syntax_error;
 			}
@@ -860,6 +860,77 @@ set_error_level (
 			point_flag = false;
 		}
 	}
+}
+
+/*
+ * Same as strtod(3), but the decimal point is always '.',
+ * whatever locale the program using this code has set.
+ */
+double
+str_to_double (
+    const char *cp,	/* string to convert */
+    char **endp		/* returned position after the number, or NULL */
+)
+{
+	const char	*point = localeconv()->decimal_point;
+	const char	*start, *p, *dot = NULL;
+	char		*buf, *end;
+	size_t		len, point_len;
+	double		d;
+
+	if (strcmp(point, ".") == 0)
+		return strtod(cp, endp);
+/* Find the extent of the number, then convert a copy that has the decimal point of the locale. */
+	for (start = cp; isspace((unsigned char) *start); start++)
+		;
+	p = start;
+	if (*p == '+' || *p == '-')
+		p++;
+	if (p[0] == '0' && (p[1] == 'x' || p[1] == 'X')
+	    && (isxdigit((unsigned char) p[2]) || (p[2] == '.' && isxdigit((unsigned char) p[3])))) {
+		for (p += 2; isxdigit((unsigned char) *p) || (*p == '.' && dot == NULL); p++) {
+			if (*p == '.')
+				dot = p;
+		}
+		if ((*p == 'p' || *p == 'P')
+		    && isdigit((unsigned char) p[(p[1] == '+' || p[1] == '-') ? 2 : 1])) {
+			for (p += 2; isdigit((unsigned char) *p); p++)
+				;
+		}
+	} else if (isdigit((unsigned char) *p) || (*p == '.' && isdigit((unsigned char) p[1]))) {
+		for (; isdigit((unsigned char) *p) || (*p == '.' && dot == NULL); p++) {
+			if (*p == '.')
+				dot = p;
+		}
+		if ((*p == 'e' || *p == 'E')
+		    && isdigit((unsigned char) p[(p[1] == '+' || p[1] == '-') ? 2 : 1])) {
+			for (p += 2; isdigit((unsigned char) *p); p++)
+				;
+		}
+	}
+	if (dot == NULL && *p != point[0])
+		return strtod(cp, endp);	/* the locale makes no difference */
+	len = p - start;
+	point_len = strlen(point);
+	buf = (char *) malloc(len + point_len + 1);
+	if (buf == NULL) {
+		error(_("Out of memory (can't malloc(3))."));
+		longjmp(jmp_save, 2);
+	}
+	if (dot) {
+		memcpy(buf, start, dot - start);
+		memcpy(&buf[dot - start], point, point_len);
+		memcpy(&buf[dot - start + point_len], dot + 1, p - (dot + 1));
+		len += point_len - 1;
+	} else {
+		memcpy(buf, start, len);
+	}
+	buf[len] = '\0';
+	d = strtod(buf, &end);
+	if (endp)
+		*endp = (char *) (end == buf ? cp : p);
+	free(buf);
+	return d;
 }
 
 /*
