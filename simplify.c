@@ -197,6 +197,11 @@ elim_loop (
 		longjmp(jmp_save, 13);
 #endif
 	}
+	work_done += *np;
+	if (work_limit && work_done > work_limit) {
+		error(_("Effort limit exceeded."));
+		longjmp(jmp_save, 13);
+	}
 	side_debug(6, equation, *np);
 	do {
 		do {

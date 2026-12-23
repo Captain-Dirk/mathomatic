@@ -160,6 +160,8 @@ string-in/string-out calls, documented in section-3 man pages:
 | `matho_process(input, &output)` | run any command or input, as if typed at the prompt — [matho_process(3)](lib/matho_process.3) |
 | `matho_clear()` | erase all equation spaces (fast restart) — [matho_clear(3)](lib/matho_clear.3) |
 | `matho_outfile(fp)` | redirect side-channel output, returns previous stream — [matho_outfile(3)](lib/matho_outfile.3) |
+| `matho_limit(limit)` | limit the effort of each call, returns previous limit — [matho_limit(3)](lib/matho_limit.3) |
+| `matho_abort()` | abort the call in progress, from another thread — [matho_abort(3)](lib/matho_abort.3) |
 | `matho_current_eqn()` / `matho_result_eqn()` / `matho_warning()` | accessors for `cur_equation`, `result_en`, `warning_str` when using the shared library |
 | `free_mem()` | release everything (engine unusable until `matho_init()` again) |
 

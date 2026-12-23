@@ -121,6 +121,8 @@ extern int		demo_mode;
 extern int		quiet_mode;
 extern int		echo_input;
 extern volatile int	abort_flag;
+extern unsigned long	work_done;
+extern unsigned long	work_limit;
 extern int		pull_number;
 extern int		security_level;
 extern int		repeat_flag;

@@ -156,7 +156,13 @@ int		input_column;		/* current column number on the screen at the beginning of a
 int		sign_cmp_flag;		/* true when all "sign" variables are to compare equal */
 int		domain_check;		/* flag to track domain errors in the pow() function */
 int		approximate_roots;	/* true if in calculate command (force approximation of roots like (2^.5)) */
-volatile int	abort_flag;		/* if true, abort current operation; set by control-C interrupt */
+volatile int	abort_flag;		/* if true, abort current operation; set by control-C interrupt or matho_abort() */
+unsigned long	work_done;		/* number of tokens simplified by the current operation */
+#if	LIBRARY
+unsigned long	work_limit = 40000000L;	/* abort current operation when work_done exceeds this, 0 for no limit */
+#else
+unsigned long	work_limit;		/* no limit, use control-C */
+#endif
 int		pull_number;		/* equation space number to pull when using the library */
 int		security_level;		/* current enforced security level for session, -1 for m4 Mathomatic */
 int		repeat_flag;		/* true if the command is to repeat its function or simplification, set by repeat command */

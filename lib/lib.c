@@ -140,6 +140,14 @@ matho_process(char *input, char **outputp)
 	if (input == NULL)
 		return false;
 	input = strdup(input);
+	if (input == NULL) {
+		error(_("Out of memory (can't malloc(3))."));
+		if (outputp)
+			*outputp = (char *) error_str;
+		return false;
+	}
+	work_done = 0;
+	abort_flag = false;
 	if ((i = setjmp(jmp_save)) != 0) {
 		clean_up();	/* Mathomatic processing was interrupted, so do a clean up. */
 		if (i == 14) {
@@ -223,6 +231,14 @@ matho_parse(char *input, char **outputp)
 	if (input == NULL)
 		return false;
 	input = strdup(input);
+	if (input == NULL) {
+		error(_("Out of memory (can't malloc(3))."));
+		if (outputp)
+			*outputp = (char *) error_str;
+		return false;
+	}
+	work_done = 0;
+	abort_flag = false;
 	if ((i = setjmp(jmp_save)) != 0) {
 		clean_up();	/* Mathomatic processing was interrupted, so do a clean up. */
 		if (i == 14) {
@@ -316,4 +332,41 @@ EXPORT const char *
 matho_warning(void)
 {
   return warning_str;
+}
+
+/** 3
+ * matho_limit - Limit the effort of each call to the library
+ * Set how much work a single call to matho_process(3) or matho_parse(3)
+ * may do before it fails with the message "Effort limit exceeded.".
+ * The unit is one expression element going through one simplification
+ * step, a million of them take between 0.1 and 1 seconds.
+ * The default is 40 million; 0 means no limit.
+ *
+ * Because the effort is counted and not timed, the same input always
+ * has the same outcome, on every machine.
+ *
+ * Returns the previous limit.
+ */
+EXPORT unsigned long
+matho_limit(unsigned long limit)
+{
+	unsigned long	old = work_limit;
+
+	work_limit = limit;
+	return old;
+}
+
+/** 3
+ * matho_abort - Abort the call in progress
+ * Make the matho_process(3) or matho_parse(3) call that is currently
+ * running in another thread, or that was interrupted by a signal,
+ * return soon with the message "Processing was interrupted.".
+ *
+ * This does nothing if no call is in progress.
+ * It is the only library function that may be called at any time.
+ */
+EXPORT void
+matho_abort(void)
+{
+	abort_flag = true;
 }

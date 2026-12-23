@@ -26,6 +26,9 @@ EXPORT int matho_process(char *input, char **outputp);	/* Mathomatic command or 
 EXPORT int matho_parse(char *input, char **outputp);	/* Mathomatic expression or equation input */
 EXPORT void matho_clear(void);				/* Restart Mathomatic quickly and cleanly, replaces clear_all(). */
 
+EXPORT unsigned long matho_limit(unsigned long limit);	/* set effort limit for each call, 0 for none, return previous */
+EXPORT void matho_abort(void);				/* abort the call in progress in another thread */
+
 EXPORT void free_mem(void);	/* Free all allocated memory before quitting Mathomatic, if operating system doesn't when done. */
 				/* Mathomatic becomes unusable after free_mem(), until matho_init() is called again. */
 				/* Only Symbian OS is known to need a call to free_mem() before quitting. */
