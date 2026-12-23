@@ -17,7 +17,7 @@ int check_gvars(void);
 void init_gvars(void);
 void clean_up(void);
 void set_sign_array(void);
-int next_sign(long *vp);
+void next_sign(long *vp);
 void clear_all(void);
 int alloc_espace(int i);
 int alloc_to_espace(int en);

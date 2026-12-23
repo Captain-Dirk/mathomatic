@@ -426,17 +426,19 @@ set_sign_array(void)
 /*
  * Return next unused sign variable in "*vp".
  * Mark it used.
+ *
+ * There is no return if there are no more sign variables,
+ * because sharing one would tie independent plus/minus choices together.
  */
-int
+void
 next_sign (long *vp)
 {
 	int	i;
 
 	for (i = 0;; i++) {
 		if (i >= ARR_CNT(sign_array)) {
-			/* out of unique sign variables */
-			*vp = SIGN;
-			return false;
+			error(_("Too many \"sign\" variables."));
+			longjmp(jmp_save, 2);
 		}
 		if (!sign_array[i]) {
 			*vp = SIGN + (((long) i) << VAR_SHIFT);
@@ -444,7 +446,6 @@ next_sign (long *vp)
 			break;
 		}
 	}
-	return true;
 }
 
 /*
