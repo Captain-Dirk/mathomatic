@@ -248,6 +248,7 @@ parse_section (
 	double		d;
 	int		abs_count = 0;
 	int		abs_array[10];
+	char		*number_end = NULL;	/* end of the last number parsed */
 
 	if (cp == NULL)
 		return(NULL);
@@ -448,6 +449,11 @@ parse_power:
 		case '9':
 		case '.':
 			if (!operand) {
+/* Two numbers in a row, like "1 234.5" or "1.2.3", are a typing error, not a product. */
+				if (number_end && number_end + strspn(number_end, " \t\f\r") == cp) {
+					put_up_arrow(cp - cp_start, _("Operator missing between two numbers."));
+					return(NULL);
+				}
 				operand = true;
 				equation[n].level = cur_level;
 				equation[n].kind = OPERATOR;
@@ -472,6 +478,7 @@ parse_power:
 			if (cp == cp1) {
 				goto syntax_error;
 			}
+			number_end = cp;
 			if (errno) {
 				put_up_arrow(cp1 - cp_start, _("Constant out of range."));
 				return(NULL);
