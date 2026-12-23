@@ -54,6 +54,20 @@ check "real cube root" 'cbrt(x)' \
 	"`run 'y = x^(1/3)' 'code c'`"
 check "real cube root, Java" 'Math.cbrt(x)' \
 	"`run 'y = x^(1/3)' 'code java'`"
+check "real fifth root" 'copysign(pow(fabs(x), (1.0/5.0)), x)' \
+	"`run 'y = x^(1/5)' 'code c'`"
+check "real fifth root, Java" 'Math.copySign(Math.pow(Math.abs(x), (1.0/5.0)), x)' \
+	"`run 'y = x^(1/5)' 'code java'`"
+check "real cube root, Python" 'math.copysign(abs(x)**(1.0/3.0), x)' \
+	"`run 'y = x^(1/3)' 'code python'`"
+check "integer division" '(trunc(a/b)*c)' \
+	"`run 'y = a//b*c' 'code c'`"
+check "integer division, Java" '(a/b < 0 ? Math.ceil(a/b) : Math.floor(a/b))' \
+	"`run 'y = a//b' 'code java'`"
+check "integer division, Python" 'math.trunc(a/b)' \
+	"`run 'y = a//b' 'code python'`"
+check "integer division of integers" '(a/b)' \
+	"`run 'y = a//b' 'code integer c'`"
 check "absolute value" 'fabs(x)' \
 	"`run 'y = |x|' 'code c'`"
 check "absolute value of expression" 'fabs((a + b))' \

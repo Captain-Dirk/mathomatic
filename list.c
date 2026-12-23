@@ -919,6 +919,7 @@ static char *code_span_string(token_type *p1, int n, enum language_list language
  * If the exponent of the power operator at token index i2 (level "level") is exactly
  * a fraction group num/denom with positive integer numerator, as produced by
  * make_fractions_and_group(), return the numerator, otherwise return 0.
+ * If "denom" is 0, any odd integer denominator will do.
  */
 static double
 code_num_over (token_type *equation, int n, int i2, int level, double denom)
@@ -932,7 +933,7 @@ code_num_over (token_type *equation, int n, int i2, int level, double denom)
 	    && equation[i2+2].token.operatr == DIVIDE
 	    && equation[i2+2].level == level + 1
 	    && equation[i2+3].kind == CONSTANT
-	    && equation[i2+3].token.constant == denom
+	    && (denom ? equation[i2+3].token.constant == denom : fmod(equation[i2+3].token.constant, 2.0) == 1.0)
 	    && equation[i2+3].level == level + 1
 	    && (i2 + 4 >= n || equation[i2+4].level <= level))
 		return equation[i2+1].token.constant;
@@ -1045,9 +1046,9 @@ list_code (
 										composed = (char *) malloc(size);
 										if (composed) {
 											if (language == C) {
-												snprintf(composed, size, "pow(cbrt(%s), %.1f)", u_string, d);
+												snprintf(composed, size, "pow(cbrt(%s), %.0f.0)", u_string, d);
 											} else {
-												snprintf(composed, size, "Math.pow(Math.cbrt(%s), %.1f)", u_string, d);
+												snprintf(composed, size, "Math.pow(Math.cbrt(%s), %.0f.0)", u_string, d);
 											}
 											APPEND(composed);
 											free(composed);
@@ -1078,9 +1079,9 @@ list_code (
 										if (d == 1.0) {
 											snprintf(composed, size, language == C ? "fabs(%s)" : "Math.abs(%s)", u_string);
 										} else if (language == C) {
-											snprintf(composed, size, "pow(fabs(%s), %.1f)", u_string, d);
+											snprintf(composed, size, "pow(fabs(%s), %.0f.0)", u_string, d);
 										} else {
-											snprintf(composed, size, "Math.pow(Math.abs(%s), %.1f)", u_string, d);
+											snprintf(composed, size, "Math.pow(Math.abs(%s), %.0f.0)", u_string, d);
 										}
 										APPEND(composed);
 										free(composed);
@@ -1097,6 +1098,39 @@ list_code (
 								repl_str[repl_n] = "";
 								repl_skip[repl_n] = 3;	/* skip the 1/2 fraction group */
 								repl_n++;
+							} else if (!int_flag
+							    && (d = code_num_over(equation, *np, i2, cur_level, 0.0)) > 0.0
+							    && fmod(d, 2.0) == 1.0) {
+/* Emit the real odd root that Mathomatic computes; powers of negative bases are NaN in C and Java, complex in Python.
+   With an even numerator that stays so, because then this is usually the inverse of an even root,
+   which has no solution for negative values. */
+								char		*u_string, *composed;
+								char const	*format;
+								size_t		size;
+
+								u_string = code_span_string(&equation[i], i2 - i, language, int_flag);
+								if (u_string) {
+									switch (language) {
+									case C:
+										format = "copysign(pow(fabs(%s), (%.0f.0/%.0f.0)), %s)";
+										break;
+									case JAVA:
+										format = "Math.copySign(Math.pow(Math.abs(%s), (%.0f.0/%.0f.0)), %s)";
+										break;
+									default:
+										format = "math.copysign(abs(%s)**(%.0f.0/%.0f.0), %s)";
+										break;
+									}
+									size = 2 * strlen(u_string) + 100;
+									composed = (char *) malloc(size);
+									if (composed) {
+										snprintf(composed, size, format, u_string, d, equation[i2+3].token.constant, u_string);
+										APPEND(composed);
+										free(composed);
+										compose_end = i2 + 4;
+									}
+									free(u_string);
+								}
 							} else {
 /* Also used for surviving powers in integer mode: the ** operator compiles in neither C nor Java. */
 								switch (language) {
@@ -1121,6 +1155,37 @@ list_code (
 								repl_n++;
 							} else {
 								APPEND("factorial");
+							}
+							break;
+						case IDIVIDE:
+/* Integer division truncates; the "/" operator of floating point operands doesn't. */
+							if (int_flag)
+								break;
+							if (language == JAVA) {	/* Java has no truncate function */
+								char	*a_string, *b_string, *composed;
+								size_t	size;
+
+								for (e2 = i2 + 2; e2 < *np && equation[e2].level > cur_level; e2++)
+									;
+								a_string = code_span_string(&equation[i], i2 - i, language, int_flag);
+								b_string = code_span_string(&equation[i2+1], e2 - (i2 + 1), language, int_flag);
+								if (a_string && b_string) {
+									size = 3 * (strlen(a_string) + strlen(b_string)) + 64;
+									composed = (char *) malloc(size);
+									if (composed) {
+										snprintf(composed, size, "(%s/%s < 0 ? Math.ceil(%s/%s) : Math.floor(%s/%s))",
+										    a_string, b_string, a_string, b_string, a_string, b_string);
+										APPEND(composed);
+										free(composed);
+										compose_end = e2;
+									}
+								}
+								if (a_string)
+									free(a_string);
+								if (b_string)
+									free(b_string);
+							} else {
+								APPEND(language == C ? "trunc" : "math.trunc");
 							}
 							break;
 						case MODULUS: {
@@ -1259,7 +1324,7 @@ list_code (
 				cp = "*";
 				break;
 			case IDIVIDE:
-				if (language == PYTHON) {
+				if (language == PYTHON && int_flag) {
 					cp = "//";
 					break;
 				}
