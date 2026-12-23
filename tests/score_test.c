@@ -58,6 +58,18 @@ sample(int k)
 	return k % 2 && rnd(2) ? -d : d;
 }
 
+/*
+ * Start the random numbers for relation number n. Every relation has its own,
+ * so that the relations are the same whatever the library did before.
+ */
+static void
+start_random(unsigned long n)
+{
+	seed = (n * 2654435761UL + 12345UL) & 0x7fffffffUL;
+	rnd(2);
+	rnd(2);
+}
+
 static int
 name_index(const char *name)
 {
@@ -495,6 +507,7 @@ main(int argc, char **argv)
 	const char	*version, *left;
 	FILE		*fp;
 	real		size;
+	unsigned long	n_relation = 0;
 
 	if (argc < 2 || !matho_init())
 		return 2;
@@ -507,7 +520,6 @@ main(int argc, char **argv)
 		    "  printf(\"FAIL: code: %%s: %%.17g instead of %%.17g\\n\", what, d, expected); bad++; } }\n");
 	}
 	memset(score, 0, sizeof(score));
-	seed = 1;
 	matho_limit(2000000);
 	for (i = 0; typical[i]; i++) {
 		n_names = 0;
@@ -519,6 +531,7 @@ main(int argc, char **argv)
 			left = list[0];
 		complete = 1;
 		for (j = 0; j < n; j++) {
+			start_random(++n_relation);
 			score[0]++;
 			rv = solve(typical[i], list[j], left);
 			if (rv == SOLVED) {
@@ -531,9 +544,10 @@ main(int argc, char **argv)
 		}
 		score[2] += complete;
 	}
-	seed = 1;
 	matho_limit(100000);				/* saves time, few need more */
+	n_relation = 1000;
 	while (score[3] < N_RANDOM) {
+		start_random(++n_relation);
 		random_expression(expression, sizeof(expression), 3);
 		snprintf(relation, sizeof(relation), "Y=%s", expression);
 		n_names = 0;
