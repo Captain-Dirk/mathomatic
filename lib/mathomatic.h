@@ -68,7 +68,9 @@ typedef struct matho_expression matho_expression;	/* belongs to its relation, ne
  * Read a relation like "O = L1 - 2*L2 + L3".
  *
  * Known are the operators + - * / ^ (or **), // (truncating division), % (modulus), ! and |x|,
- * the functions sqrt, cbrt, abs, exp, ln, normcdf, norminv, normpdf, erf and erfc, and the constants e and pi.
+ * the functions sqrt, cbrt, abs, exp, ln, sin, cos, tan, asin, acos, atan, sinh, cosh, tanh, asinh, acosh, atanh,
+ * normcdf, norminv, normpdf, erf and erfc, and the constants e and pi.
+ * Angles are in radians. The hyperbolic functions are converted to powers of e and logarithms.
  * normcdf(x) is the probability that a normally distributed number is below x, norminv() the inverse of that,
  * and normpdf() the density. This, erf() and erfc() are converted, for example erf(x) to 2*normcdf(x*2^(1/2))-1.
  *
@@ -93,6 +95,7 @@ EXPORT int matho_variable_used(const matho_relation *relation, int variable);		/
  * A root is conditional, if it does not satisfy the relation for some values of the other variables,
  * like X = Y^2 for Y = sqrt(X) with negative Y. Then the caller has to check the residual.
  * The first root is the one that is right most often if all variables are positive.
+ * If the variable is in an angle, only the roots within one period are returned, like asin(Y) and pi - asin(Y).
  *
  * Returns NULL if there are no roots, the status is the reason.
  */

@@ -826,6 +826,113 @@ min_level (
 	return min1;
 }
 
+/*
+ * Append an expression to another one, with its lowest level of parentheses set to "level".
+ * This makes sure that there is still space for a few of the other tokens below.
+ */
+void
+put_expression (token_type *equation, int *np, token_type *p, int n, int level)
+{
+	int	i;
+
+	if (*np + n + 10 > n_tokens)
+		error_huge();
+	level -= min_level(p, n);
+	for (i = 0; i < n; i++) {
+		equation[*np] = p[i];
+		equation[(*np)++].level += level;
+	}
+}
+
+void
+put_operator (token_type *equation, int *np, int op, int level)
+{
+	equation[*np].level = level;
+	equation[*np].kind = OPERATOR;
+	equation[(*np)++].token.operatr = op;
+}
+
+void
+put_constant (token_type *equation, int *np, double d, int level)
+{
+	equation[*np].level = level;
+	equation[*np].kind = CONSTANT;
+	equation[(*np)++].token.constant = d;
+}
+
+void
+put_variable (token_type *equation, int *np, long v, int level)
+{
+	equation[*np].level = level;
+	equation[*np].kind = VARIABLE;
+	equation[(*np)++].token.variable = v;
+}
+
+/*
+ * Get the operands of the operator at "loc": the left one starts at "*startp", the right one ends before "*endp".
+ *
+ * Return false if there are more operators on the same level.
+ */
+int
+get_operands (token_type *equation, int n, int loc, int *startp, int *endp)
+{
+	int	start, end, level = equation[loc].level;
+
+	for (start = loc - 1; start > 0 && equation[start-1].level > level; start--)
+		;
+	for (end = loc + 2; end < n && equation[end].level > level; end += 2)
+		;
+	*startp = start;
+	*endp = end;
+	return !((start > 0 && equation[start-1].level == level) || (end < n && equation[end].level == level));
+}
+
+/*
+ * Split a sum into its terms, if "op1" is PLUS and "op2" is MINUS, or a product into its factors
+ * for TIMES and DIVIDE. Anything else is a single part.
+ *
+ * Return the number of parts, 0 if there are too many.
+ */
+int
+split_parts (token_type *p, int start, int end, int op1, int op2, part_type *parts)
+{
+	int	i, n = 0, level = min_level(&p[start], end - start);
+
+	parts[0].start = start;
+	parts[0].op = op1;
+	for (i = start + 1; i < end; i += 2) {
+		if (p[i].level > level)
+			continue;
+		if (p[i].token.operatr != op1 && p[i].token.operatr != op2)
+			break;
+		parts[n].end = i;
+		if (++n >= MAX_PARTS)
+			return 0;
+		parts[n].start = i + 1;
+		parts[n].op = p[i].token.operatr;
+	}
+	parts[n].end = end;
+	return n + 1;
+}
+
+/*
+ * Return the location of the outermost operator of an expression, 0 if there is none or more than one.
+ */
+int
+outer_operator (token_type *p, int start, int end)
+{
+	int	i, loc = 0, level = min_level(&p[start], end - start);
+
+	for (i = start + 1; i < end; i += 2) {
+		if (p[i].level == level) {
+			if (loc)
+				return 0;
+			loc = i;
+		}
+	}
+	return loc;
+}
+
 #if	!LIBRARY
 /*
  * Get default equation number from a command parameter string.

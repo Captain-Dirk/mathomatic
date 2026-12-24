@@ -224,7 +224,8 @@ If m4 (macro) Mathomatic was installed, you may type "rmath" instead, to
 use Mathomatic with input of functions like <tt>sin(x)</tt> and <tt>sqrt(x)</tt>
 allowed and automatically expanded to equivalent algebraic expressions.
 The functions <tt>sqrt(x)</tt>, <tt>cbrt(x)</tt>, <tt>abs(x)</tt>, <tt>exp(x)</tt>,
-the natural logarithm <tt>ln(x)</tt>, and the normal distribution are available without m4.
+the natural logarithm <tt>ln(x)</tt>, the trigonometric and hyperbolic functions,
+and the normal distribution are available without m4, which converts trigonometric functions to complex exponentials.
 <p>
 If you are wondering what to try first in Mathomatic,
 type "help examples" at the Mathomatic prompt.
@@ -671,6 +672,16 @@ The following functions are built in: <b>ln(x)</b> is the natural logarithm,
 The parenthesis must follow the name immediately.
 Logarithms are simplified, solved, and differentiated; variables in an exponent are solved for by using them.
 To get the logarithm to another base, divide by the logarithm of that base, like <b>ln(x)/ln(10)</b>.
+<p>
+The trigonometric functions <b>sin(x)</b>, <b>cos(x)</b>, <b>tan(x)</b>,
+and their inverses <b>asin(x)</b>, <b>acos(x)</b>, <b>atan(x)</b> are built in, with angles in radians.
+They are solved and differentiated, also if the variable is in several of them, like in <b>a*sin(x)+b*cos(x)=c</b>,
+as long as the angles are multiples of each other or differ by something without the variable.
+Solutions are given within one period, add multiples of <b>2*pi</b>, or <b>pi</b> for <b>tan(x)</b>, to get the others.
+If the sine or cosine is a common factor, it is removed with a warning, because it might be zero.
+Only basic simplifications are done, like <b>sin(x)^2+cos(x)^2</b> to 1, or <b>sin(pi/6)</b> to 1/2.
+The hyperbolic functions <b>sinh(x)</b>, <b>cosh(x)</b>, <b>tanh(x)</b>, <b>asinh(x)</b>, <b>acosh(x)</b>, <b>atanh(x)</b>
+are converted to powers of <b>e</b> and logarithms.
 <p>
 The normal distribution is built in, too: <b>normcdf(x)</b> is the probability of a value below <b>x</b>,
 and <b>norminv(x)</b> is the inverse of that. The density <b>normpdf(x)</b>

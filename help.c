@@ -1150,6 +1150,8 @@ next_argument:
 			EP("    = equate      (denotes equivalence; lowest precedence)\n");
 
 			EP("Functions are ln(x), exp(x), sqrt(x), cbrt(x), and abs(x) or |x|.");
+			EP("Trigonometric, in radians: sin(x), cos(x), tan(x), asin(x), acos(x), atan(x),");
+			EP("and the hyperbolic sinh(x), cosh(x), tanh(x), asinh(x), acosh(x), atanh(x).");
 			EP("Of the normal distribution: normcdf(x), its inverse norminv(x),");
 			EP("normpdf(x), erf(x), and erfc(x).\n");
 

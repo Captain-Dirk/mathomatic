@@ -86,6 +86,25 @@ check "normal distribution in C" '((0.5*erfc(-0.70710678118654752*x)) + norminv(
 check "normal distribution in Python" '((0.5*math.erfc(-0.70710678118654752*x)) + statistics.NormalDist().inv_cdf(a*x))' \
 	"`run 'y = normcdf(x)+norminv(a*x)' 'code python'`"
 
+check "solve for a variable in two exponents" 'x = ln(-1*(1 + (((1 + (4*y))^(1/2))*sign))/2)' \
+	"`line 'y = e^(2*x)+e^x' 'solve x' 'list'`"
+check "solve for an angle" 'x = acos(y/a)*sign' \
+	"`line 'y = a*cos(x)' 'solve x' 'list'`"
+check "solve for an angle that occurs twice" 'x = atan(b/a)' \
+	"`line 'a*sin(x) = b*cos(x)' 'solve x' 'list'`"
+check "sine and cosine squared" 'y = 1' \
+	"`line 'y = sin(x)^2+cos(x)^2'`"
+check "derivative of cos()" '= -1*sin(x)' \
+	"`line 'y = cos(x)' 'derivative x'`"
+check "integration of sin() is refused" 'Integration failed' \
+	"`line 'y = sin(x)' 'integrate x' 2>&1`"
+check "trigonometric functions in C" '(sin(x) + atan(a*x))' \
+	"`run 'y = sin(x)+atan(a*x)' 'code c'`"
+check "trigonometric functions in Java" '(Math.cos(x) + Math.asin(a*x))' \
+	"`run 'y = cos(x)+asin(a*x)' 'code java'`"
+check "trigonometric functions in Python" '(math.tan(x) + math.acos(a*x))' \
+	"`run 'y = tan(x)+acos(a*x)' 'code python'`"
+
 ## Textual checks of the emitted code.
 
 check "square strength reduction" '(x*x)' \

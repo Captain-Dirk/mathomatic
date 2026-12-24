@@ -228,6 +228,554 @@ simp_normal (token_type *equation, int *np)
 }
 
 /*
+ * Return the inverse of a function operator.
+ */
+int
+inverse_function (int op)
+{
+	switch (op) {
+	case NORMCDF:
+		return NORMINV;
+	case NORMINV:
+		return NORMCDF;
+	case SINE:
+		return ARCSINE;
+	case COSINE:
+		return ARCCOSINE;
+	case TANGENT:
+		return ARCTANGENT;
+	case ARCSINE:
+		return SINE;
+	case ARCCOSINE:
+		return COSINE;
+	case ARCTANGENT:
+		return TANGENT;
+	}
+	return 0;
+}
+
+/*
+ * Replace the part of an expression from "start" to "end", which is in parentheses or a single operand,
+ * with the "n" tokens in scratch[].
+ */
+void
+replace_part (token_type *equation, int *np, int start, int end, int n)
+{
+	int	i, level;
+
+	if (*np + n - (end - start) > n_tokens)
+		error_huge();
+	level = min_level(&equation[start], end - start) - min_level(scratch, n);
+	if (end - start == 1)
+		level++;	/* the level of a single operand is that of the operator next to it */
+	blt(&equation[start+n], &equation[end], (*np - end) * sizeof(token_type));
+	*np += n - (end - start);
+	for (i = 0; i < n; i++) {
+		equation[start+i] = scratch[i];
+		equation[start+i].level += level;
+	}
+}
+
+/*
+ * Return true if an expression is a number times pi, which is stored in "*dp".
+ */
+static int
+multiple_of_pi (token_type *p, int n, double *dp)
+{
+	int	i, found = false, divide;
+	double	d = 1.0;
+
+	for (i = 0; i < n; i += 2) {
+		divide = false;
+		if (i > 0) {
+			if (p[i-1].level != p[1].level || (p[i-1].token.operatr != TIMES && p[i-1].token.operatr != DIVIDE))
+				return false;
+			divide = (p[i-1].token.operatr == DIVIDE);
+		}
+		if (p[i].kind == CONSTANT) {
+			d = divide ? d / p[i].token.constant : d * p[i].token.constant;
+		} else {
+			if (found || divide || p[i].token.variable != V_PI)
+				return false;
+			found = true;
+		}
+	}
+	*dp = d;
+	return found && isfinite(d);
+}
+
+/*
+ * Put the exact value of a trigonometric function of "d" times pi in scratch[].
+ *
+ * Return the number of tokens, 0 if there is no simple value.
+ */
+static int
+exact_value (int op, double d)
+{
+	static const double	squares[] = { 0.0, -1.0, 0.25, 0.5, 0.75, -1.0, 1.0 };	/* of the sine in units of pi/12 */
+	int			k, n = 0, negative;
+	double			square;
+
+	d = fmod(d, 2.0) * 12.0;
+	if (fabs(d - my_round(d)) > 1.0e-10)
+		return 0;
+	k = ((int) my_round(d) + ((op == COSINE) ? 30 : 24)) % 24;
+	if (op == TANGENT) {
+		k %= 12;
+		negative = (k > 6);
+		if (k > 6)
+			k = 12 - k;
+		if (k == 1 || k >= 5)
+			return 0;		/* for 6 it is infinite */
+		square = (k == 0) ? 0.0 : (k == 2) ? 1.0 / 3.0 : (k == 3) ? 1.0 : 3.0;
+	} else {
+		negative = (k > 12);
+		k %= 12;
+		square = squares[(k > 6) ? 12 - k : k];
+		if (square < 0.0)
+			return 0;
+	}
+	if (square == 0.0 || square == 0.25 || square == 1.0) {
+		put_constant(scratch, &n, negative ? -sqrt(square) : sqrt(square), 1);
+		return n;
+	}
+/* 2^(1/2)/2, 3^(1/2)/2, 3^(1/2)/3, or 3^(1/2): */
+	put_constant(scratch, &n, (square == 0.5) ? 2.0 : 3.0, 2);
+	put_operator(scratch, &n, POWER, 2);
+	put_constant(scratch, &n, 0.5, 2);
+	put_operator(scratch, &n, DIVIDE, 1);
+	put_constant(scratch, &n, ((square > 1.0) ? 1.0 : (square < 0.5) ? 3.0 : 2.0) * (negative ? -1.0 : 1.0), 1);
+	return n;
+}
+
+/*
+ * Put the angle for which a trigonometric function has the value in the passed expression in scratch[].
+ *
+ * Return the number of tokens, 0 if it is not a simple multiple of pi.
+ */
+static int
+exact_angle (int op, token_type *p, int len)
+{
+	static const double	angles[] = { 0.0, 2.0, 3.0, 4.0, 6.0 };		/* in units of pi/12 */
+	double			d, d1, numerator, denominator;
+	int			i, n = 0;
+
+	for (i = 0; i < len; i += 2) {
+		if (p[i].kind != CONSTANT)
+			return 0;
+	}
+	if (approximate_roots || !get_constant(p, len, &d) || fabs(d) > 2.0)
+		return 0;
+	for (i = 0;; i++) {
+		if (i >= ((op == ARCTANGENT) ? ARR_CNT(angles) - 1 : ARR_CNT(angles)))
+			return 0;
+		d1 = angles[i] * M_PI / 12.0;
+		if (fabs(fabs(d) - ((op == ARCTANGENT) ? tan(d1) : sin(d1))) <= 4.0 * DBL_EPSILON)
+			break;
+	}
+	d1 = (d < 0.0) ? -angles[i] : angles[i];
+	if (op == ARCCOSINE)
+		d1 = 6.0 - d1;
+	f_to_fraction(d1 / 12.0, &numerator, &denominator);
+	put_variable(scratch, &n, V_PI, 1);
+	put_operator(scratch, &n, TIMES, 1);
+	put_constant(scratch, &n, numerator, 1);
+	put_operator(scratch, &n, DIVIDE, 1);
+	put_constant(scratch, &n, denominator, 1);
+	return n;
+}
+
+/*
+ * Put a function of an inverse function in scratch[], like (1-x^2)^(1/2) for cos(asin(x)).
+ *
+ * Return the number of tokens.
+ */
+static int
+function_of_inverse (int op, int inverse, token_type *p, int len)
+{
+	int	n = 0;
+	int	invert;		/* true for the reciprocal of the root */
+
+	if (inverse_function(op) == inverse) {
+		put_expression(scratch, &n, p, len, 1);
+		return n;
+	}
+	invert = (inverse == ARCTANGENT || (op == TANGENT && inverse == ARCSINE));
+/* sin(atan(x)), tan(asin(x)), and tan(acos(x)) also have a factor of x or 1/x: */
+	if (op == TANGENT && inverse == ARCCOSINE) {
+		put_constant(scratch, &n, 1.0, 1);
+		put_operator(scratch, &n, DIVIDE, 1);
+		put_expression(scratch, &n, p, len, 2);
+	} else if (op == TANGENT || (op == SINE && inverse == ARCTANGENT)) {
+		put_expression(scratch, &n, p, len, 2);
+	} else {
+		put_constant(scratch, &n, 1.0, 1);
+	}
+	put_operator(scratch, &n, invert ? DIVIDE : TIMES, 1);
+	put_constant(scratch, &n, 1.0, 3);
+	put_operator(scratch, &n, (inverse == ARCTANGENT) ? PLUS : MINUS, 3);
+	put_expression(scratch, &n, p, len, 5);
+	put_operator(scratch, &n, POWER, 4);
+	put_constant(scratch, &n, 2.0, 4);
+	put_operator(scratch, &n, POWER, 2);
+	put_constant(scratch, &n, 0.5, 2);
+	return n;
+}
+
+/*
+ * Return true if an expression is a product with a negative number, or such a number.
+ */
+static int
+is_negative (token_type *p, int n)
+{
+	int	i, level, negative = false;
+
+	if (n == 1)
+		return p[0].kind == CONSTANT && p[0].token.constant < 0.0;
+	level = min_level(p, n);
+	for (i = 0; i < n; i += 2) {
+		if (i > 0 && p[i-1].level == level && p[i-1].token.operatr != TIMES && p[i-1].token.operatr != DIVIDE)
+			return false;
+		if (p[i].level == level && p[i].kind == CONSTANT && p[i].token.constant < 0.0)
+			negative = !negative;
+	}
+	return negative;
+}
+
+/*
+ * Simplify a function of a sum that contains a multiple of pi/2, which is removed from the sum, like sin(x+pi) to -sin(x).
+ * The function is from "start" to the operator at "loc".
+ *
+ * Return true if expression was modified.
+ */
+static int
+shift_angle (token_type *equation, int *np, int start, int loc)
+{
+	int	i, j, n, turns, level = equation[loc].level + 1, op = equation[loc].token.operatr;
+	double	d;
+
+	for (i = start; i < loc; i = j + 1) {
+		for (j = i + 1; j < loc && equation[j].level > level; j += 2)
+			;
+		if (j < loc && equation[j].token.operatr != PLUS && equation[j].token.operatr != MINUS)
+			return false;
+		if (i == start && j >= loc)
+			return false;
+		if (!multiple_of_pi(&equation[i], j - i, &d))
+			continue;
+		if (i > start && equation[i-1].token.operatr == MINUS)
+			d = -d;
+		d = fmod(d * 2.0, 4.0);
+		if (fmod(d, 1.0) != 0.0)
+			continue;
+		turns = ((int) d + 4) % 4;		/* by pi/2 */
+		blt(&equation[i+1], &equation[j], (*np - j) * sizeof(token_type));
+		*np -= j - (i + 1);
+		loc -= j - (i + 1);
+		equation[i] = zero_token;
+		equation[i].level = level;
+		n = 0;
+		if (op == TANGENT) {
+			put_constant(scratch, &n, (turns & 1) ? -1.0 : 1.0, 1);
+			put_operator(scratch, &n, (turns & 1) ? DIVIDE : TIMES, 1);
+		} else {
+			put_constant(scratch, &n, (((op == COSINE) ? turns + 1 : turns) & 2) ? -1.0 : 1.0, 1);
+			put_operator(scratch, &n, TIMES, 1);
+			if (turns & 1)
+				op = (op == SINE) ? COSINE : SINE;
+		}
+		put_expression(scratch, &n, &equation[start], loc - start, 3);
+		put_operator(scratch, &n, op, 2);
+		put_constant(scratch, &n, 1.0, 2);
+		replace_part(equation, np, start, loc + 2, n);
+		return true;
+	}
+	return false;
+}
+
+/*
+ * If an expression is the sine, cosine, or tangent of something to the power of a number,
+ * set "*locp" to the location of the function operator, and "*powerp" to the exponent.
+ */
+static int
+function_power (token_type *equation, int start, int end, int *locp, double *powerp)
+{
+	int	loc;
+
+	*powerp = 1.0;
+	loc = outer_operator(equation, start, end);
+	if (loc && loc == end - 2 && equation[loc].token.operatr == POWER && equation[loc+1].kind == CONSTANT) {
+		*powerp = equation[loc+1].token.constant;
+		end = loc;
+		loc = outer_operator(equation, start, end);
+	}
+	*locp = loc;
+	return loc && IS_ANGLE(equation[loc].token.operatr);
+}
+
+/*
+ * Set the part of an expression from "start" to "end" to the constant "d".
+ */
+static void
+set_part (token_type *equation, int *np, int start, int end, double d)
+{
+	int	n = 0;
+
+	put_constant(scratch, &n, d, 1);
+	replace_part(equation, np, start, end, n);
+}
+
+/*
+ * Simplify sin(x)/cos(x) to tan(x), and the like, in the product from "start" to "end".
+ *
+ * Return true if expression was modified.
+ */
+static int
+simp_trig_product (token_type *equation, int *np, int start, int end)
+{
+	part_type	factors[MAX_PARTS];
+	int		i, j, n, loc1, loc2, op1, op2, new_op, diff_sign;
+	double		power1, power2;
+
+	n = split_parts(equation, start, end, TIMES, DIVIDE, factors);
+	for (i = 0; i < n; i++) {
+		if (!function_power(equation, factors[i].start, factors[i].end, &loc1, &power1))
+			continue;
+		op1 = equation[loc1].token.operatr;
+		for (j = 0; j < n; j++) {
+			if (j == i || !function_power(equation, factors[j].start, factors[j].end, &loc2, &power2))
+				continue;
+			op2 = equation[loc2].token.operatr;
+			if (factors[i].op != factors[j].op)
+				power2 = -power2;
+			if (op1 == SINE && op2 == COSINE && power1 == -power2)
+				new_op = TANGENT;
+			else if (op1 == TANGENT && op2 == COSINE && power1 == power2)
+				new_op = SINE;
+			else if (op1 == SINE && op2 == TANGENT && power1 == -power2)
+				new_op = COSINE;
+			else
+				continue;
+			if (!se_compare(&equation[factors[i].start], loc1 - factors[i].start,
+			    &equation[factors[j].start], loc2 - factors[j].start, &diff_sign) || (diff_sign && op2 == TANGENT))
+				continue;
+			equation[loc1].token.operatr = new_op;
+			set_part(equation, np, factors[j].start, factors[j].end, 1.0);
+			return true;
+		}
+	}
+	return false;
+}
+
+/*
+ * Find sin(x)^2 or cos(x)^2 in a term of a sum, and append the term without it to scratch[].
+ *
+ * Return the location of the function operator, or 0 if there is none, then scratch[] has the whole term.
+ */
+static int
+split_square (token_type *equation, part_type *term, int *startp, int *np)
+{
+	part_type	factors[MAX_PARTS];
+	int		i, n, loc, found = 0, start = *np;
+	double		power;
+
+	n = split_parts(equation, term->start, term->end, TIMES, DIVIDE, factors);
+	put_constant(scratch, np, 1.0, 1);
+	for (i = 0; i < n; i++) {
+		if (!found && factors[i].op == TIMES && function_power(equation, factors[i].start, factors[i].end, &loc, &power)
+		    && power == 2.0 && equation[loc].token.operatr != TANGENT) {
+			found = loc;
+			*startp = factors[i].start;
+			continue;
+		}
+		put_operator(scratch, np, factors[i].op, 1);
+		put_expression(scratch, np, &equation[factors[i].start], factors[i].end - factors[i].start,
+		    (factors[i].end - factors[i].start == 1) ? 1 : 2);
+	}
+	if (n == 0) {
+		*np = start;
+		put_expression(scratch, np, &equation[term->start], term->end - term->start, 1);
+	}
+	return found;
+}
+
+/*
+ * Simplify a*sin(x)^2+a*cos(x)^2 to a, and a-a*sin(x)^2 to a*cos(x)^2, in the sum from "start" to "end".
+ *
+ * Return true if expression was modified.
+ */
+static int
+simp_trig_sum (token_type *equation, int *np, int start, int end)
+{
+	part_type	terms[MAX_PARTS];
+	int		i, j, n, n1, n2, loc1, loc2, start1, start2, diff_sign, old_n;
+
+	n = split_parts(equation, start, end, PLUS, MINUS, terms);
+	for (i = 0; i < n; i++) {
+		n1 = 0;
+		loc1 = split_square(equation, &terms[i], &start1, &n1);
+		if (loc1 == 0)
+			continue;
+		for (j = 0; j < n; j++) {
+			if (j == i)
+				continue;
+			n2 = n1;
+			loc2 = split_square(equation, &terms[j], &start2, &n2);
+			if (loc2 && (equation[loc1].token.operatr == equation[loc2].token.operatr
+			    || !se_compare(&equation[start1], loc1 - start1, &equation[start2], loc2 - start2, &diff_sign)))
+				continue;
+			if (!se_compare(scratch, n1, &scratch[n1], n2 - n1, &diff_sign))
+				continue;
+			if (terms[i].op != terms[j].op)
+				diff_sign = !diff_sign;
+			if (diff_sign != (loc2 == 0))
+				continue;
+			if (loc2) {
+				n2 = n1;		/* the term without the square */
+			} else {			/* times the other square */
+				blt(scratch, &scratch[n1], (n2 - n1) * sizeof(token_type));
+				n2 -= n1;
+				for (n1 = 0; n1 < n2; n1++)
+					scratch[n1].level++;
+				put_operator(scratch, &n2, TIMES, 1);
+				put_expression(scratch, &n2, &equation[start1], loc1 - start1, 4);
+				put_operator(scratch, &n2, (equation[loc1].token.operatr == SINE) ? COSINE : SINE, 3);
+				put_constant(scratch, &n2, 1.0, 3);
+				put_operator(scratch, &n2, POWER, 2);
+				put_constant(scratch, &n2, 2.0, 2);
+				n1 = i;			/* it replaces the other term */
+				i = j;
+				j = n1;
+			}
+			old_n = *np;
+			replace_part(equation, np, terms[i].start, terms[i].end, n2);
+			old_n = (j > i) ? *np - old_n : 0;
+			set_part(equation, np, terms[j].start + old_n, terms[j].end + old_n, 0.0);
+			return true;
+		}
+	}
+	return false;
+}
+
+/*
+ * Extend the range from "*startp" to "*endp" to the expression in parentheses around it.
+ *
+ * Return an operator of that, 0 if there is nothing around it.
+ */
+static int
+enclosing_operator (token_type *equation, int n, int *startp, int *endp)
+{
+	int	start = *startp, end = *endp, level = 0, op = 0;
+
+	if (start > 0) {
+		level = equation[start-1].level;
+		op = equation[start-1].token.operatr;
+	}
+	if (end < n && equation[end].level > level) {
+		level = equation[end].level;
+		op = equation[end].token.operatr;
+	}
+	if (op == 0)
+		return 0;
+	for (; start > 0 && equation[start-1].level >= level; start--)
+		;
+	for (; end < n && equation[end].level >= level; end++)
+		;
+	*startp = start;
+	*endp = end;
+	return op;
+}
+
+/*
+ * Simplify trigonometric functions.
+ *
+ * Return true if expression was modified.
+ */
+static int
+simp_trig (token_type *equation, int *np)
+{
+	int		i, j, k, n, op, start, start2, end, level, diff_sign;
+	double		d;
+	part_type	factors[MAX_PARTS];
+
+	for (i = 1; i < *np; i += 2) {
+		op = equation[i].token.operatr;
+		if (!IS_TRIG(op))
+			continue;
+		if (!get_operands(equation, *np, i, &start, &end))
+			continue;		/* something like x sin cos without parentheses */
+		n = 0;
+		if (!IS_ANGLE(op)) {
+			n = exact_angle(op, &equation[start], i - start);
+		} else if (multiple_of_pi(&equation[start], i - start, &d)) {
+			n = exact_value(op, d);
+		} else if ((j = outer_operator(equation, start, i)) == i - 2 && IS_TRIG(equation[j].token.operatr)
+		    && !IS_ANGLE(equation[j].token.operatr)) {
+			n = function_of_inverse(op, equation[j].token.operatr, &equation[start], j - start);
+		}
+		if (n) {
+			replace_part(equation, np, start, end, n);
+			return true;
+		}
+		if (IS_ANGLE(op) && shift_angle(equation, np, start, i))
+			return true;
+		if (op == COSINE) {		/* cos(sign*x) = cos(x) */
+			for (j = split_parts(equation, start, i, TIMES, DIVIDE, factors) - 1; j >= 0; j--) {
+				if (factors[j].end == factors[j].start + 1 && equation[factors[j].start].kind == VARIABLE
+				    && (equation[factors[j].start].token.variable & VAR_MASK) == SIGN)
+					break;
+			}
+			if (j >= 0) {
+				set_part(equation, np, factors[j].start, factors[j].end, 1.0);
+				return true;
+			}
+		}
+/* f(-x) is f(x) for the cosine, otherwise -f(x): */
+		if (op == ARCCOSINE)
+			continue;
+		if (is_negative(&equation[start], i - start)) {
+			put_constant(scratch, &n, (op == COSINE) ? 1.0 : -1.0, 1);
+			put_operator(scratch, &n, TIMES, 1);
+			put_constant(scratch, &n, -1.0, 3);
+			put_operator(scratch, &n, TIMES, 3);
+			put_expression(scratch, &n, &equation[start], i - start, 4);
+			put_operator(scratch, &n, op, 2);
+			put_constant(scratch, &n, 1.0, 2);
+			replace_part(equation, np, start, end, n);
+			return true;
+		}
+		for (j = i + 2; j < *np; j += 2) {
+			if (equation[j].token.operatr != op || !get_operands(equation, *np, j, &start2, &k) || start2 <= i
+			    || !se_compare(&equation[start], i - start, &equation[start2], j - start2, &diff_sign) || !diff_sign)
+				continue;
+			put_constant(scratch, &n, (op == COSINE) ? 1.0 : -1.0, 1);
+			put_operator(scratch, &n, TIMES, 1);
+			put_expression(scratch, &n, &equation[start], i - start, 3);
+			put_operator(scratch, &n, op, 2);
+			put_constant(scratch, &n, 1.0, 2);
+			replace_part(equation, np, start2, k, n);
+			return true;
+		}
+		if (!IS_ANGLE(op))
+			continue;
+/* Look at the product and the sum it is in: */
+		level = (end < *np) ? equation[end].level : 0;
+		if (level && equation[end].token.operatr == POWER && equation[end+1].level == level && equation[end+1].kind == CONSTANT
+		    && (start == 0 || equation[start-1].level < level) && (end + 2 >= *np || equation[end+2].level < level))
+			end += 2;
+		k = enclosing_operator(equation, *np, &start, &end);
+		if (k == TIMES || k == DIVIDE) {
+			if (simp_trig_product(equation, np, start, end))
+				return true;
+			k = enclosing_operator(equation, *np, &start, &end);
+		}
+		if ((k == PLUS || k == MINUS) && simp_trig_sum(equation, np, start, end))
+			return true;
+	}
+	return false;
+}
+
+/*
  * Simplify ln(e^x) and e^ln(x) to x, and e^(k*ln(x)) to x^k.
  *
  * Return true if expression was modified.
@@ -359,7 +907,7 @@ elim_loop (
 				organize(equation, np);
 			} while (combine_constants(equation, np, true));
 		} while (elim_k(equation, np));
-	} while (simp_pp(equation, np) || simp_log(equation, np) || simp_normal(equation, np));
+	} while (simp_pp(equation, np) || simp_log(equation, np) || simp_normal(equation, np) || simp_trig(equation, np));
 	if (reorder(equation, np)) {
 		do {
 			organize(equation, np);
@@ -1610,6 +2158,31 @@ calc (
 		if (!(*k1p > 0.0 && *k1p < 1.0) || (*k1p != 0.5 && !approximate_roots))
 			return false;
 		*k1p = normal_inverse(*k1p);
+		break;
+	case SINE:
+	case COSINE:
+	case TANGENT:
+		if (*k1p != 0.0 && !approximate_roots)
+			return false;
+		d = (op2 == SINE) ? sin(*k1p) : (op2 == COSINE) ? cos(*k1p) : tan(*k1p);
+		if (fabs(d) < fabs(*k1p) * small_epsilon)
+			d = 0.0;		/* pi is not exact as a number */
+		*k1p = d;
+		break;
+	case ARCSINE:
+		if (!(fabs(*k1p) <= 1.0) || (*k1p != 0.0 && !approximate_roots))
+			return false;
+		*k1p = asin(*k1p);
+		break;
+	case ARCCOSINE:
+		if (!(fabs(*k1p) <= 1.0) || (*k1p != 1.0 && !approximate_roots))
+			return false;
+		*k1p = acos(*k1p);
+		break;
+	case ARCTANGENT:
+		if (*k1p != 0.0 && !approximate_roots)
+			return false;
+		*k1p = atan(*k1p);
 		break;
 	default:
 		return false;

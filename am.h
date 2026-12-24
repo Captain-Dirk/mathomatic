@@ -91,7 +91,9 @@ typedef union {
 #define	IMAGINARY	3L	/* the imaginary constant "i" or "i#" */
 #define	SIGN		4L	/* for two-valued "sign" variables, numeric variables should be before this */
 #define	MATCH_ANY	5L	/* match any variable (wild-card variable) */
-#define	V_SUBST		6L	/* stands for an expression while solving, see solve_by_substitution() */
+#define	V_SUBST		6L	/* stands for an expression while solving, see solve_by_method(), */
+#define	V_SINE		7L	/* for the sine of an angle, */
+#define	V_COSINE	8L	/* and for its cosine */
 #define	V_INTEGER_PREFIX	"integer"	/* prefix for the integer variable type */
 	int	operatr;	/* internal storage for Mathomatic operators */
 /* Valid operators follow (in precedence order), 0 is reserved for no operator: */
@@ -107,7 +109,15 @@ typedef union {
 #define	LOGARITHM	10	/* ln(a), stored like a!, with an unused second operand of 1 */
 #define	NORMCDF		11	/* normal distribution: the probability of a value below a, stored like ln(a) */
 #define	NORMINV		12	/* its inverse */
+#define	SINE		13	/* trigonometric functions of an angle in radians, stored like ln(a) */
+#define	COSINE		14
+#define	TANGENT		15
+#define	ARCSINE		16	/* their inverses */
+#define	ARCCOSINE	17
+#define	ARCTANGENT	18
 #define	IS_FUNCTION(op)	((op) >= LOGARITHM)
+#define	IS_TRIG(op)	((op) >= SINE)
+#define	IS_ANGLE(op)	((op) >= SINE && (op) <= TANGENT)	/* a function of an angle */
 } storage_type;
 
 typedef	struct {		/* storage structure for each token in an expression */
@@ -115,6 +125,13 @@ typedef	struct {		/* storage structure for each token in an expression */
 	int		level;	/* level of parentheses, origin 1 */
 	storage_type	token;	/* the actual token */
 } token_type;
+
+#define	MAX_PARTS	50	/* maximum number of terms or factors handled by split_parts() */
+
+typedef struct {		/* a term of a sum, or a factor of a product, see split_parts() */
+	int	start, end;	/* where it is, without the operator after it */
+	int	op;		/* the operator before it */
+} part_type;
 
 /*
  * The following defines the maximum number of equation spaces that can be allocated.

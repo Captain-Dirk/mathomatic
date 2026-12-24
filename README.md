@@ -124,13 +124,15 @@ Mathomatic is deliberately small. Know what it does *not* do:
 - **Floating-point, not exact, arithmetic.** All numeric coefficients are
   IEEE doubles with epsilon-based rounding — not arbitrary-precision
   rationals. Results can carry round-off; it is not a bignum CAS.
-- **`ln`, `exp` and the normal distribution are the only transcendental functions
-  in the engine.** The latter is `normcdf` with its inverse `norminv` and density
-  `normpdf`, `erf` and `erfc` are converted to it. There is no native `sin`/`cos`/... . The interactive `rmath` wrapper preprocesses
-  trig functions into complex exponentials with m4 macros (`m4/`), but that
-  expansion is **not** available through the library API — a library caller
-  must expand such input itself.
-- **Solving is transposition + quadratic formula.** No cubic/quartic
+- **Few transcendental functions.** There are `ln`, `exp`, `sin`, `cos`, `tan`,
+  their inverses `asin`, `acos`, `atan`, and the normal distribution `normcdf`
+  with its inverse `norminv`. The hyperbolic functions, `normpdf`, `erf` and
+  `erfc` are converted to these. Trigonometry is basic: angles are in radians, a
+  solution is only given within one period, and few identities are used to
+  simplify. Arguments are taken as real numbers. The interactive `rmath`
+  wrapper still converts trig functions to complex exponentials with m4 macros (`m4/`).
+- **Solving is transposition + quadratic formula**, also for a power or a function of the
+  variable, like `e^x` or `sin(x)`. No cubic/quartic
   radical formulas and no polynomial root radicals beyond biquadratic.
   There is no one-shot simultaneous-equation solver; systems are reduced
   step by step with the `eliminate` command (solve-and-substitute).
@@ -154,7 +156,7 @@ Mathomatic is deliberately small. Know what it does *not* do:
 Pick Mathomatic when you want the *smallest* embeddable engine that can
 take `"solve this for x"` at runtime and give back one line of C — and your
 math is algebraic, single-equation, and fine in double precision. Pick one
-of the others when you need exact arithmetic, trigonometric functions, or
+of the others when you need exact arithmetic, more than basic trigonometry, or
 heavier symbolic machinery.
 
 ## The symbolic math library

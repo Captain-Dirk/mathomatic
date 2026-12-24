@@ -164,6 +164,18 @@ enum function_list {
 	LN_FUNCTION,
 	NORMCDF_FUNCTION,
 	NORMINV_FUNCTION,
+	SIN_FUNCTION,
+	COS_FUNCTION,
+	TAN_FUNCTION,
+	ASIN_FUNCTION,
+	ACOS_FUNCTION,
+	ATAN_FUNCTION,
+	SINH_FUNCTION,
+	COSH_FUNCTION,
+	TANH_FUNCTION,
+	ASINH_FUNCTION,
+	ACOSH_FUNCTION,
+	ATANH_FUNCTION,
 /* The argument of the following functions is DEEP_LEVELS deep: */
 	NORMPDF_FUNCTION,
 	ERF_FUNCTION,
@@ -185,7 +197,19 @@ static const struct {
 	{ "norminv", NORMINV_FUNCTION },	/* the inverse of that, */
 	{ "normpdf", NORMPDF_FUNCTION },	/* and the density */
 	{ "erf", ERF_FUNCTION },
-	{ "erfc", ERFC_FUNCTION }
+	{ "erfc", ERFC_FUNCTION },
+	{ "sin", SIN_FUNCTION },		/* angles are in radians */
+	{ "cos", COS_FUNCTION },
+	{ "tan", TAN_FUNCTION },
+	{ "asin", ASIN_FUNCTION },
+	{ "acos", ACOS_FUNCTION },
+	{ "atan", ATAN_FUNCTION },
+	{ "sinh", SINH_FUNCTION },
+	{ "cosh", COSH_FUNCTION },
+	{ "tanh", TANH_FUNCTION },
+	{ "asinh", ASINH_FUNCTION },
+	{ "acosh", ACOSH_FUNCTION },
+	{ "atanh", ATANH_FUNCTION }
 };
 
 /*
@@ -239,13 +263,98 @@ append_operation (token_type *equation, int *np, int level, int op, double d)
 }
 
 /*
- * Append the operations of a function to its argument while parsing.
+ * Replace the argument of a hyperbolic function, which starts at "start", with the function made of e^x or ln(x).
+ * "level" is that of the function in the expression.
+ */
+static void
+make_hyperbolic (token_type *equation, int *np, int level, int function, int start)
+{
+	int	n = *np - start;
+
+	blt(scratch, &equation[start], n * sizeof(token_type));
+	*np = start;
+	switch (function) {
+	case SINH_FUNCTION:		/* (e^x-e^(x*-1))/2 */
+	case COSH_FUNCTION:
+		put_variable(equation, np, V_E, level + 3);
+		put_operator(equation, np, POWER, level + 3);
+		put_expression(equation, np, scratch, n, level + 5);
+		put_operator(equation, np, (function == SINH_FUNCTION) ? MINUS : PLUS, level + 2);
+		put_variable(equation, np, V_E, level + 3);
+		put_operator(equation, np, POWER, level + 3);
+		put_expression(equation, np, scratch, n, level + 5);
+		append_operation(equation, np, level + 4, TIMES, -1.0);
+		append_operation(equation, np, level + 1, DIVIDE, 2.0);
+		break;
+	case TANH_FUNCTION:		/* 1-2/(e^(x*2)+1), this has x only once */
+		put_constant(equation, np, 1.0, level + 1);
+		put_operator(equation, np, MINUS, level + 1);
+		put_constant(equation, np, 2.0, level + 2);
+		put_operator(equation, np, DIVIDE, level + 2);
+		put_variable(equation, np, V_E, level + 4);
+		put_operator(equation, np, POWER, level + 4);
+		put_expression(equation, np, scratch, n, level + 6);
+		append_operation(equation, np, level + 5, TIMES, 2.0);
+		append_operation(equation, np, level + 3, PLUS, 1.0);
+		break;
+	case ASINH_FUNCTION:		/* ln(x+(x^2+1)^.5) */
+	case ACOSH_FUNCTION:
+		put_expression(equation, np, scratch, n, level + 3);
+		put_operator(equation, np, PLUS, level + 2);
+		put_expression(equation, np, scratch, n, level + 6);
+		append_operation(equation, np, level + 5, POWER, 2.0);
+		append_operation(equation, np, level + 4, (function == ASINH_FUNCTION) ? PLUS : MINUS, 1.0);
+		append_operation(equation, np, level + 3, POWER, 0.5);
+		append_operation(equation, np, level + 1, LOGARITHM, 1.0);
+		break;
+	case ATANH_FUNCTION:		/* ln((1+x)/(1-x))/2 */
+		put_constant(equation, np, 1.0, level + 4);
+		put_operator(equation, np, PLUS, level + 4);
+		put_expression(equation, np, scratch, n, level + 5);
+		put_operator(equation, np, DIVIDE, level + 3);
+		put_constant(equation, np, 1.0, level + 4);
+		put_operator(equation, np, MINUS, level + 4);
+		put_expression(equation, np, scratch, n, level + 5);
+		append_operation(equation, np, level + 2, LOGARITHM, 1.0);
+		append_operation(equation, np, level + 1, DIVIDE, 2.0);
+		break;
+	}
+}
+
+/*
+ * Append the operations of a function to its argument while parsing, which starts at "start".
  * "level" is that of the function in the expression, at most 10 tokens are appended.
  */
 static void
-append_function (token_type *equation, int *np, int level, int function)
+append_function (token_type *equation, int *np, int level, int function, int start)
 {
 	switch (function) {
+	case SIN_FUNCTION:
+		append_operation(equation, np, level + 1, SINE, 1.0);
+		break;
+	case COS_FUNCTION:
+		append_operation(equation, np, level + 1, COSINE, 1.0);
+		break;
+	case TAN_FUNCTION:
+		append_operation(equation, np, level + 1, TANGENT, 1.0);
+		break;
+	case ASIN_FUNCTION:
+		append_operation(equation, np, level + 1, ARCSINE, 1.0);
+		break;
+	case ACOS_FUNCTION:
+		append_operation(equation, np, level + 1, ARCCOSINE, 1.0);
+		break;
+	case ATAN_FUNCTION:
+		append_operation(equation, np, level + 1, ARCTANGENT, 1.0);
+		break;
+	case SINH_FUNCTION:
+	case COSH_FUNCTION:
+	case TANH_FUNCTION:
+	case ASINH_FUNCTION:
+	case ACOSH_FUNCTION:
+	case ATANH_FUNCTION:
+		make_hyperbolic(equation, np, level, function, start);
+		break;
 	case SQRT_FUNCTION:
 		append_operation(equation, np, level + 1, POWER, 0.5);
 		break;
@@ -489,7 +598,8 @@ parse_section (
 	char		*number_end = NULL;	/* end of the last number parsed */
 	int		func_count = 0;		/* number of functions that are open, */
 	int		func_level[50];		/* the level of their arguments, */
-	int		func_array[50];		/* and what they are */
+	int		func_array[50];		/* what they are, */
+	int		func_start[50];		/* and where their arguments start */
 
 	if (cp == NULL)
 		return(NULL);
@@ -523,7 +633,7 @@ parse_section (
 				}
 				func_count--;
 				cur_level -= (func_array[func_count] >= NORMPDF_FUNCTION) ? DEEP_LEVELS : 3;
-				append_function(equation, &n, cur_level, func_array[func_count]);
+				append_function(equation, &n, cur_level, func_array[func_count], func_start[func_count]);
 				continue;
 			}
 			cur_level--;
@@ -820,6 +930,7 @@ parse_power:
 				}
 				cur_level += (i >= NORMPDF_FUNCTION) ? DEEP_LEVELS : 3;
 				func_level[func_count] = cur_level;
+				func_start[func_count] = n;
 				func_array[func_count++] = i;
 				cp += len;		/* skip the name and the parenthesis */
 				operand = false;	/* the argument is next */

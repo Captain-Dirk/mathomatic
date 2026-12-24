@@ -610,5 +610,13 @@ CHANGES MADE TO MATHOMATIC 18.0.0 SINCE THEN:
            like y = e^(2*x)+e^x, a*e^(k*x) = b*e^(l*x), y = (e^x-e^-x)/2,
            or y = ln(x)+ln(x+a).
 
+           New functions sin(x), cos(x), tan(x), asin(x), acos(x), and atan(x),
+           with angles in radians. They are solved, also if the variable is in
+           several of them, differentiated, and simplified in basic cases.
+           Solutions are only given within one period. New hyperbolic functions
+           sinh(x), cosh(x), tanh(x), asinh(x), acosh(x), and atanh(x), which
+           are converted to powers of e and logarithms. rmath still converts
+           all of them to complex exponentials.
+
            The library solves equations with 0 on one side, like x^2-2 = 0,
            and marks more roots that are only valid for some values.

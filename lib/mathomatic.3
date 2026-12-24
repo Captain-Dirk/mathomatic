@@ -38,7 +38,11 @@ It writes nothing to any file, installs no signal handlers, and works the same i
 .B matho_relation_new()
 reads a relation.
 Known are the operators + \- * / ^ (or **), // (truncating division), % (modulus), ! and |x|,
-the functions sqrt, cbrt, abs, exp, ln, normcdf, norminv, normpdf, erf and erfc, and the constants e and pi.
+the functions sqrt, cbrt, abs, exp, ln, sin, cos, tan, asin, acos, atan, sinh, cosh, tanh, asinh, acosh, atanh,
+normcdf, norminv, normpdf, erf and erfc, and the constants e and pi.
+.PP
+Angles are in radians.
+The hyperbolic functions are converted to powers of e and logarithms.
 .PP
 normcdf(x) is the probability that a normally distributed number is below x,
 norminv() is the inverse of that, and normpdf() the density.
@@ -62,6 +66,10 @@ the next one, or NULL if there are no more.
 All roots are real and don't contain the variable.
 They were checked numerically at many points, with rounding errors in mind.
 The first one is the one that is right most often if all variables are positive.
+.PP
+If the variable is in an angle, there are more solutions than those returned, which are within one period:
+X = asin(Y) and X = pi \- asin(Y) for Y = sin(X).
+Add multiples of the period to get the others.
 .PP
 .B matho_conditional()
 returns true if a root does not satisfy the relation for some values of the other variables,

@@ -368,7 +368,15 @@ main(void)
 	};
 	static const char	*const exponentials[] = {
 		"Y=A*exp(X)+B*exp(-X)", "Y=exp(2*X)+A*exp(X)", "Y=2^X+4^X-B", "Y=exp(X-A)/(1+exp(X))", "Y=1/(1+exp(-A*X))",
-		"Y=ln(X)+ln(X+A)", "Y=ln(1+exp(X))-A", "Y=exp(exp(X))+exp(-exp(X))", NULL
+		"Y=ln(X)+ln(X+A)", "Y=ln(1+exp(X))-A", "Y=exp(exp(X))+exp(-exp(X))",
+		"Y=sinh(X)+A", "Y=A*cosh(X)", "Y=tanh(A*X)", "Y=asinh(X/A)", "Y=acosh(X)", "Y=atanh(X/2)", NULL
+	};
+	static const char	*const angles[] = {		/* with values within one period */
+		"Y=sin(X)", "Y=A*cos(X)+B", "Y=A*tan(X/2)", "Y=asin(X*.6)", "Y=A*acos(X/2)", "Y=atan(X/A)",
+		"Y=A*sin(X)+B*cos(X)", "Y=sin(X)*cos(X)", "Y=cos(2*X)+sin(X)", "Y=sin(X+A)+sin(X)", "Y=sin(X)^2-cos(X)^2",
+		"Y=sin(X)^2+A*cos(X)", "Y=(A+B)/cos(X)+(A+B)*tan(X)", "Y=sin(X)/(1+cos(X))", "Y=tan(X)+1/tan(X)",
+		"Y=exp(sin(X))", "Y=sin(exp(X))", "Y=sin(sin(X))+cos(sin(X))", "Y=(A^2+B^2-2*A*B*cos(X))^.5",
+		"Y=A*tan(X)-B*A^2/cos(X)^2", "Y=cos(asin(X/2))", "Y=tan(acos(X/2))*A", "Y=sin(X-pi/2)*cos(A+pi)", NULL
 	};
 #ifndef	_WIN32
 	static const struct itimerval	every_millisecond = { { 0, 1000 }, { 0, 1000 } }, never = { { 0, 0 }, { 0, 0 } };
@@ -486,6 +494,7 @@ main(void)
 	expect("X^2-2=0", "X", "2^(1/2); -1*(2^(1/2))");
 	expect("exp(X)-2=0", "X", "0.6931471805599453");
 	expect("0=normcdf(X)-1/3", "X", "norminv(1/3)");
+	expect("cos(X)=0", "X", "pi/2; -1*pi/2");
 
 	/* the variable is in several exponents or logarithms */
 	expect("A*exp(K*X)=B*exp(L*X)", "X", "ln(B/A)/(K - L)");
@@ -496,6 +505,34 @@ main(void)
 	expect_status("Y=exp(X)+X", "X", MATHO_UNSOLVED);
 	for (i = 0; exponentials[i]; i++)
 		expect_values(exponentials[i], 1.9);
+
+	/* trigonometric functions */
+	expect("Y=sin(X)", "X", "asin(Y); pi - asin(Y)");
+	expect("Y=cos(X)", "X", "acos(Y); -1*acos(Y)");
+	expect("Y=tan(X)", "X", "atan(Y)");
+	expect("Y=asin(X)", "X", "sin(Y) ?");
+	expect("Y=sin(pi/6)+cos(pi)+tan(pi/4)", "Y", "1/2");
+	expect("Y=cos(X+2*pi)-sin(pi/2-X)", "Y", "0");
+	expect("Y=sin(X)^2+cos(X)^2", "Y", "1");
+	expect("Y=A-A*sin(X)^2", "Y", "A*(cos(X)^2)");
+	expect("Y=sin(X)/cos(X)", "Y", "tan(X)");
+	expect("Y=sin(1)", "Y", "sin(1)");
+	expect("Y=sin*cos(X)", "sin", "Y/cos(X)");
+	expect("A*sin(X)=B*cos(X)", "X", "atan(B/A)");
+	expect("C^2=A^2+B^2-2*A*B*cos(X)", "X", "acos((((B - (C^2/B))/A) + (A/B))/2); -1*acos((((B - (C^2/B))/A) + (A/B))/2)");
+	expect("Y=(A+B)/cos(X)+(A+B)*tan(X)", "X", "-2*atan((A - Y + B)/(A + B + Y))");
+	expect("sin(2*X)=A*sin(X)", "X", "acos(A/2); -1*acos(A/2); 0; pi");	/* a common factor is no reason to lose roots */
+	expect("sin(X)*cos(X)=0", "X", "pi/2; -1*pi/2; 0; pi");
+	expect_status("sin(X)=2", "X", MATHO_UNSOLVED);
+	expect_status("Y=sin(X)+X", "X", MATHO_UNSOLVED);
+	expect_derivative("Y=A*sin(B*X)", "X", "A*cos(B*X)*B");
+	expect_derivative("Y=tan(X)", "X", "1 + (tan(X)^2)");
+	expect_derivative("Y=atan(X)", "X", "1/(1 + X^2)");
+	expect_code("Y=sin(A)+cos(A*B)+tan(B)", "Y", MATHO_C, "(sin(A) + cos(A*B) + tan(B))");
+	expect_code("Y=asin(A)+acos(A*B)+atan(B)", "Y", MATHO_JAVA, "(Math.asin(A) + Math.acos(A*B) + Math.atan(B))");
+	expect_code("Y=sin(A)*atan(B)", "Y", MATHO_PYTHON, "(math.sin(A)*math.atan(B))");
+	for (i = 0; angles[i]; i++)
+		expect_values(angles[i], .75);
 
 	/* what is displayed, coded or calculated is what was checked, not something simplified further */
 	x[0] = 0.0;

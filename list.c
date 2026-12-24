@@ -508,6 +508,12 @@ list_var (
 	case V_SUBST:
 		cp = "_t";
 		break;
+	case V_SINE:
+		cp = "_sin";
+		break;
+	case V_COSINE:
+		cp = "_cos";
+		break;
 	default:
 		cp = var_name(v);
 		from_memory = true;
@@ -646,6 +652,18 @@ function_name (token_type *p1, int n, int i, int level)
 				return "normcdf";
 			case NORMINV:
 				return "norminv";
+			case SINE:
+				return "sin";
+			case COSINE:
+				return "cos";
+			case TANGENT:
+				return "tan";
+			case ARCSINE:
+				return "asin";
+			case ARCCOSINE:
+				return "acos";
+			case ARCTANGENT:
+				return "atan";
 			}
 			break;
 		}
@@ -879,6 +897,12 @@ list_string_sub (
 			case LOGARITHM:		/* the name is in front of the parentheses */
 			case NORMCDF:
 			case NORMINV:
+			case SINE:
+			case COSINE:
+			case TANGENT:
+			case ARCSINE:
+			case ARCCOSINE:
+			case ARCTANGENT:
 				cp = "";
 				i++;
 				break;
@@ -1354,6 +1378,15 @@ list_code (
 						case NORMINV:
 							APPEND(language == PYTHON ? "statistics.NormalDist().inv_cdf" : "norminv");
 							break;
+						case SINE:
+						case COSINE:
+						case TANGENT:
+						case ARCSINE:
+						case ARCCOSINE:
+						case ARCTANGENT:
+							APPEND(language == C ? "" : language == JAVA ? "Math." : "math.");
+							APPEND(function_name(equation, *np, i, cur_level));
+							break;
 						case IDIVIDE:
 /* Integer division truncates; the "/" operator of floating point operands doesn't. */
 							if (int_flag)
@@ -1551,6 +1584,12 @@ list_code (
 			case LOGARITHM:
 			case NORMCDF:
 			case NORMINV:
+			case SINE:
+			case COSINE:
+			case TANGENT:
+			case ARCSINE:
+			case ARCCOSINE:
+			case ARCTANGENT:
 				cp = "";
 				i++;
 				break;
@@ -2111,6 +2150,12 @@ check_again:
 			case LOGARITHM:		/* the name is in front of the parentheses */
 			case NORMCDF:
 			case NORMINV:
+			case SINE:
+			case COSINE:
+			case TANGENT:
+			case ARCSINE:
+			case ARCCOSINE:
+			case ARCTANGENT:
 				cp = "";
 				i++;
 				break;
