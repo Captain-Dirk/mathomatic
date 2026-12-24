@@ -248,6 +248,7 @@ void term_value(double *dp, token_type *p1, int n1, int loc);
 int find_greatest_power(token_type *p1, int n1, long *vp1, double *pp1, int *tp1, int *lentp1, int *dcodep);
 /* simplify.c */
 void organize(token_type *equation, int *np);
+void count_work(int n);
 void elim_loop(token_type *equation, int *np);
 void simp_ssub(token_type *equation, int *np, long v, double d, int power_flag, int times_flag, int fc_level);
 void simp_equation(int n);

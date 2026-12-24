@@ -175,14 +175,11 @@ org_recurse (
 }
 
 /*
- * The quickest, most basic simplification loop.
- * Just does constant simplification.
+ * Count the effort, and leave the current operation if there was too much of it, or if it shall be aborted.
+ * To be called wherever much time is spent, "n" is about the number of tokens processed.
  */
 void
-elim_loop (
-    token_type *equation,	/* pointer to the beginning of equation side to simplify */
-    int *np			/* pointer to length of equation side */
-)
+count_work (int n)
 {
 	if (abort_flag) {
 		/* Control-C pressed, gracefully return to main prompt and leave unsimplified */
@@ -201,11 +198,24 @@ elim_loop (
 		longjmp(jmp_save, 13);
 #endif
 	}
-	work_done += *np;
+	work_done += n;
 	if (work_limit && work_done > work_limit) {
 		error(_("Effort limit exceeded."));
 		longjmp(jmp_save, 13);
 	}
+}
+
+/*
+ * The quickest, most basic simplification loop.
+ * Just does constant simplification.
+ */
+void
+elim_loop (
+    token_type *equation,	/* pointer to the beginning of equation side to simplify */
+    int *np			/* pointer to length of equation side */
+)
+{
+	count_work(*np);
 	side_debug(6, equation, *np);
 	do {
 		do {

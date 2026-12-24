@@ -140,6 +140,7 @@ f_again:
 					goto f_again;
 				}
 			}
+			count_work((j - i) / 8);
 			i += len1 + 1;
 			if (i >= *np || equation[i-1].level < level)
 				break;
