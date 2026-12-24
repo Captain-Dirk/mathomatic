@@ -155,21 +155,12 @@ parse_name (long *vp, char *cp)
 }
 #endif
 
-/* Functions that can be used in input: */
+/* Functions that can be used in input, besides those with an operator of their own: */
 enum function_list {
-	SQRT_FUNCTION = 1,
+	SQRT_FUNCTION = ARCTANGENT + 1,
 	CBRT_FUNCTION,
 	ABS_FUNCTION,
 	EXP_FUNCTION,
-	LN_FUNCTION,
-	NORMCDF_FUNCTION,
-	NORMINV_FUNCTION,
-	SIN_FUNCTION,
-	COS_FUNCTION,
-	TAN_FUNCTION,
-	ASIN_FUNCTION,
-	ACOS_FUNCTION,
-	ATAN_FUNCTION,
 	SINH_FUNCTION,
 	COSH_FUNCTION,
 	TANH_FUNCTION,
@@ -186,24 +177,24 @@ enum function_list {
 
 static const struct {
 	const char		*name;		/* in lower case, upper case works too */
-	enum function_list	function;
+	int			function;	/* an operator, or one of enum function_list */
 } functions[] = {
 	{ "sqrt", SQRT_FUNCTION },
 	{ "cbrt", CBRT_FUNCTION },
 	{ "abs", ABS_FUNCTION },
 	{ "exp", EXP_FUNCTION },
-	{ "ln", LN_FUNCTION },
-	{ "normcdf", NORMCDF_FUNCTION },	/* of the normal distribution: the probability of a value below x, */
-	{ "norminv", NORMINV_FUNCTION },	/* the inverse of that, */
+	{ "ln", LOGARITHM },
+	{ "normcdf", NORMCDF },			/* of the normal distribution: the probability of a value below x, */
+	{ "norminv", NORMINV },			/* the inverse of that, */
 	{ "normpdf", NORMPDF_FUNCTION },	/* and the density */
 	{ "erf", ERF_FUNCTION },
 	{ "erfc", ERFC_FUNCTION },
-	{ "sin", SIN_FUNCTION },		/* angles are in radians */
-	{ "cos", COS_FUNCTION },
-	{ "tan", TAN_FUNCTION },
-	{ "asin", ASIN_FUNCTION },
-	{ "acos", ACOS_FUNCTION },
-	{ "atan", ATAN_FUNCTION },
+	{ "sin", SINE },		/* angles are in radians */
+	{ "cos", COSINE },
+	{ "tan", TANGENT },
+	{ "asin", ARCSINE },
+	{ "acos", ARCCOSINE },
+	{ "atan", ARCTANGENT },
 	{ "sinh", SINH_FUNCTION },
 	{ "cosh", COSH_FUNCTION },
 	{ "tanh", TANH_FUNCTION },
@@ -211,6 +202,21 @@ static const struct {
 	{ "acosh", ACOSH_FUNCTION },
 	{ "atanh", ATANH_FUNCTION }
 };
+
+/*
+ * Return the name of a function operator, or an empty string if it is none.
+ */
+const char *
+operator_name (int op)
+{
+	int	i;
+
+	for (i = 0; i < ARR_CNT(functions); i++) {
+		if (functions[i].function == op)
+			return functions[i].name;
+	}
+	return "";
+}
 
 /*
  * Return the function if the string starts with a function name directly followed by "(", otherwise 0.
@@ -247,22 +253,6 @@ parse_function (const char *cp, int *lenp)
 }
 
 /*
- * Append an operator and a constant operand to an expression while parsing.
- */
-static void
-append_operation (token_type *equation, int *np, int level, int op, double d)
-{
-	equation[*np].level = level;
-	equation[*np].kind = OPERATOR;
-	equation[*np].token.operatr = op;
-	(*np)++;
-	equation[*np].level = level;
-	equation[*np].kind = CONSTANT;
-	equation[*np].token.constant = d;
-	(*np)++;
-}
-
-/*
  * Replace the argument of a hyperbolic function, which starts at "start", with the function made of e^x or ln(x).
  * "level" is that of the function in the expression.
  */
@@ -283,8 +273,8 @@ make_hyperbolic (token_type *equation, int *np, int level, int function, int sta
 		put_variable(equation, np, V_E, level + 3);
 		put_operator(equation, np, POWER, level + 3);
 		put_expression(equation, np, scratch, n, level + 5);
-		append_operation(equation, np, level + 4, TIMES, -1.0);
-		append_operation(equation, np, level + 1, DIVIDE, 2.0);
+		put_operation(equation, np, TIMES, -1.0, level + 4);
+		put_operation(equation, np, DIVIDE, 2.0, level + 1);
 		break;
 	case TANH_FUNCTION:		/* 1-2/(e^(x*2)+1), this has x only once */
 		put_constant(equation, np, 1.0, level + 1);
@@ -294,18 +284,18 @@ make_hyperbolic (token_type *equation, int *np, int level, int function, int sta
 		put_variable(equation, np, V_E, level + 4);
 		put_operator(equation, np, POWER, level + 4);
 		put_expression(equation, np, scratch, n, level + 6);
-		append_operation(equation, np, level + 5, TIMES, 2.0);
-		append_operation(equation, np, level + 3, PLUS, 1.0);
+		put_operation(equation, np, TIMES, 2.0, level + 5);
+		put_operation(equation, np, PLUS, 1.0, level + 3);
 		break;
 	case ASINH_FUNCTION:		/* ln(x+(x^2+1)^.5) */
 	case ACOSH_FUNCTION:
 		put_expression(equation, np, scratch, n, level + 3);
 		put_operator(equation, np, PLUS, level + 2);
 		put_expression(equation, np, scratch, n, level + 6);
-		append_operation(equation, np, level + 5, POWER, 2.0);
-		append_operation(equation, np, level + 4, (function == ASINH_FUNCTION) ? PLUS : MINUS, 1.0);
-		append_operation(equation, np, level + 3, POWER, 0.5);
-		append_operation(equation, np, level + 1, LOGARITHM, 1.0);
+		put_operation(equation, np, POWER, 2.0, level + 5);
+		put_operation(equation, np, (function == ASINH_FUNCTION) ? PLUS : MINUS, 1.0, level + 4);
+		put_operation(equation, np, POWER, 0.5, level + 3);
+		put_operation(equation, np, LOGARITHM, 1.0, level + 1);
 		break;
 	case ATANH_FUNCTION:		/* ln((1+x)/(1-x))/2 */
 		put_constant(equation, np, 1.0, level + 4);
@@ -315,8 +305,8 @@ make_hyperbolic (token_type *equation, int *np, int level, int function, int sta
 		put_constant(equation, np, 1.0, level + 4);
 		put_operator(equation, np, MINUS, level + 4);
 		put_expression(equation, np, scratch, n, level + 5);
-		append_operation(equation, np, level + 2, LOGARITHM, 1.0);
-		append_operation(equation, np, level + 1, DIVIDE, 2.0);
+		put_operation(equation, np, LOGARITHM, 1.0, level + 2);
+		put_operation(equation, np, DIVIDE, 2.0, level + 1);
 		break;
 	}
 }
@@ -329,23 +319,7 @@ static void
 append_function (token_type *equation, int *np, int level, int function, int start)
 {
 	switch (function) {
-	case SIN_FUNCTION:
-		append_operation(equation, np, level + 1, SINE, 1.0);
-		break;
-	case COS_FUNCTION:
-		append_operation(equation, np, level + 1, COSINE, 1.0);
-		break;
-	case TAN_FUNCTION:
-		append_operation(equation, np, level + 1, TANGENT, 1.0);
-		break;
-	case ASIN_FUNCTION:
-		append_operation(equation, np, level + 1, ARCSINE, 1.0);
-		break;
-	case ACOS_FUNCTION:
-		append_operation(equation, np, level + 1, ARCCOSINE, 1.0);
-		break;
-	case ATAN_FUNCTION:
-		append_operation(equation, np, level + 1, ARCTANGENT, 1.0);
+	case EXP_FUNCTION:		/* e^ is there already */
 		break;
 	case SINH_FUNCTION:
 	case COSH_FUNCTION:
@@ -356,51 +330,45 @@ append_function (token_type *equation, int *np, int level, int function, int sta
 		make_hyperbolic(equation, np, level, function, start);
 		break;
 	case SQRT_FUNCTION:
-		append_operation(equation, np, level + 1, POWER, 0.5);
+		put_operation(equation, np, POWER, 0.5, level + 1);
 		break;
 	case CBRT_FUNCTION:
-		append_operation(equation, np, level + 1, POWER, 1.0);
+		put_operation(equation, np, POWER, 1.0, level + 1);
 		equation[*np-1].level++;
-		append_operation(equation, np, level + 2, DIVIDE, 3.0);
+		put_operation(equation, np, DIVIDE, 3.0, level + 2);
 		break;
 	case ABS_FUNCTION:
-		append_operation(equation, np, level + 2, POWER, 2.0);
-		append_operation(equation, np, level + 1, POWER, 0.5);
-		break;
-	case LN_FUNCTION:
-		append_operation(equation, np, level + 1, LOGARITHM, 1.0);
-		break;
-	case NORMCDF_FUNCTION:
-		append_operation(equation, np, level + 1, NORMCDF, 1.0);
-		break;
-	case NORMINV_FUNCTION:
-		append_operation(equation, np, level + 1, NORMINV, 1.0);
+		put_operation(equation, np, POWER, 2.0, level + 2);
+		put_operation(equation, np, POWER, 0.5, level + 1);
 		break;
 	case NORMPDF_FUNCTION:		/* e^(x^2*-1/2)*(2*pi)^(-1/2), e^ is there already */
-		append_operation(equation, np, level + 4, POWER, 2.0);
-		append_operation(equation, np, level + 3, TIMES, -0.5);
-		append_operation(equation, np, level + 1, TIMES, 2.0);
+		put_operation(equation, np, POWER, 2.0, level + 4);
+		put_operation(equation, np, TIMES, -0.5, level + 3);
+		put_operation(equation, np, TIMES, 2.0, level + 1);
 		equation[*np-1].level = level + 3;
-		append_operation(equation, np, level + 3, TIMES, 0.0);
+		put_operation(equation, np, TIMES, 0.0, level + 3);
 		equation[*np-1].kind = VARIABLE;
 		equation[*np-1].token.variable = V_PI;
-		append_operation(equation, np, level + 2, POWER, -0.5);
+		put_operation(equation, np, POWER, -0.5, level + 2);
 		break;
 	case ERF_FUNCTION:		/* normcdf(x*2^(1/2))*2-1 */
-		append_operation(equation, np, level + 4, TIMES, 2.0);
+		put_operation(equation, np, TIMES, 2.0, level + 4);
 		equation[*np-1].level++;
-		append_operation(equation, np, level + 5, POWER, 0.5);
-		append_operation(equation, np, level + 3, NORMCDF, 1.0);
-		append_operation(equation, np, level + 2, TIMES, 2.0);
-		append_operation(equation, np, level + 1, MINUS, 1.0);
+		put_operation(equation, np, POWER, 0.5, level + 5);
+		put_operation(equation, np, NORMCDF, 1.0, level + 3);
+		put_operation(equation, np, TIMES, 2.0, level + 2);
+		put_operation(equation, np, MINUS, 1.0, level + 1);
 		break;
 	case ERFC_FUNCTION:		/* normcdf(x*-1*2^(1/2))*2, this is exact for large x */
-		append_operation(equation, np, level + 4, TIMES, -1.0);
-		append_operation(equation, np, level + 4, TIMES, 2.0);
+		put_operation(equation, np, TIMES, -1.0, level + 4);
+		put_operation(equation, np, TIMES, 2.0, level + 4);
 		equation[*np-1].level++;
-		append_operation(equation, np, level + 5, POWER, 0.5);
-		append_operation(equation, np, level + 3, NORMCDF, 1.0);
-		append_operation(equation, np, level + 1, TIMES, 2.0);
+		put_operation(equation, np, POWER, 0.5, level + 5);
+		put_operation(equation, np, NORMCDF, 1.0, level + 3);
+		put_operation(equation, np, TIMES, 2.0, level + 1);
+		break;
+	default:
+		put_operation(equation, np, function, 1.0, level + 1);
 		break;
 	}
 }

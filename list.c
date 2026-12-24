@@ -644,29 +644,8 @@ static const char *
 function_name (token_type *p1, int n, int i, int level)
 {
 	for (i++; i < n && p1[i].level >= level; i += 2) {
-		if (p1[i].level == level) {
-			switch (p1[i].token.operatr) {
-			case LOGARITHM:
-				return "ln";
-			case NORMCDF:
-				return "normcdf";
-			case NORMINV:
-				return "norminv";
-			case SINE:
-				return "sin";
-			case COSINE:
-				return "cos";
-			case TANGENT:
-				return "tan";
-			case ARCSINE:
-				return "asin";
-			case ARCCOSINE:
-				return "acos";
-			case ARCTANGENT:
-				return "atan";
-			}
-			break;
-		}
+		if (p1[i].level == level)
+			return operator_name(p1[i].token.operatr);
 	}
 	return "";
 }
@@ -894,17 +873,11 @@ list_string_sub (
 				cp = "!";
 				i++;
 				break;
-			case LOGARITHM:		/* the name is in front of the parentheses */
-			case NORMCDF:
-			case NORMINV:
-			case SINE:
-			case COSINE:
-			case TANGENT:
-			case ARCSINE:
-			case ARCCOSINE:
-			case ARCTANGENT:
-				cp = "";
-				i++;
+			default:
+				if (IS_FUNCTION(p1[i].token.operatr)) {		/* the name is in front of the parentheses */
+					cp = "";
+					i++;
+				}
 				break;
 			}
 			APPEND(cp);
@@ -1580,18 +1553,11 @@ list_code (
 					cp = ", ";	/* pow() argument separator */
 				}
 				break;
-			case FACTORIAL:
-			case LOGARITHM:
-			case NORMCDF:
-			case NORMINV:
-			case SINE:
-			case COSINE:
-			case TANGENT:
-			case ARCSINE:
-			case ARCCOSINE:
-			case ARCTANGENT:
-				cp = "";
-				i++;
+			default:
+				if (equation[i].token.operatr >= FACTORIAL) {
+					cp = "";
+					i++;
+				}
 				break;
 			}
 			APPEND(cp);
@@ -2147,19 +2113,12 @@ check_again:
 				len++;
 				i++;
 				break;
-			case LOGARITHM:		/* the name is in front of the parentheses */
-			case NORMCDF:
-			case NORMINV:
-			case SINE:
-			case COSINE:
-			case TANGENT:
-			case ARCSINE:
-			case ARCCOSINE:
-			case ARCTANGENT:
-				cp = "";
-				i++;
-				break;
 			default:
+				if (IS_FUNCTION(p1[i].token.operatr)) {		/* the name is in front of the parentheses */
+					cp = "";
+					i++;
+					break;
+				}
 				cp = _("(unknown operator)");
 				len += strlen(cp);
 				break;

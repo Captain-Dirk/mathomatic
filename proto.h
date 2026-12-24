@@ -34,6 +34,7 @@ int subst_var_with_exp(token_type *equation, int *np, token_type *expression, in
 int min_level(token_type *expression, int n);
 void put_expression(token_type *equation, int *np, token_type *p, int n, int level);
 void put_operator(token_type *equation, int *np, int op, int level);
+void put_operation(token_type *equation, int *np, int op, double d, int level);
 void put_constant(token_type *equation, int *np, double d, int level);
 void put_variable(token_type *equation, int *np, long v, int level);
 int get_operands(token_type *equation, int n, int loc, int *startp, int *endp);
@@ -219,6 +220,7 @@ void _cdecl exithandler(int sig);
 void _cdecl resizehandler(int sig);
 void exit_program(int exit_value) NORETURN;
 /* parse.c */
+const char *operator_name(int op);
 void str_tolower(char *cp);
 void put_up_arrow(int cnt, char *cp);
 int isvarchar(int ch);
@@ -260,6 +262,7 @@ void organize(token_type *equation, int *np);
 void count_work(int n);
 void elim_loop(token_type *equation, int *np);
 int inverse_function(int op);
+double function_value(int op, double d);
 void replace_part(token_type *equation, int *np, int start, int end, int n);
 void simp_ssub(token_type *equation, int *np, long v, double d, int power_flag, int times_flag, int fc_level);
 void simp_equation(int n);

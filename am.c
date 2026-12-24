@@ -746,6 +746,8 @@ rename_var_in_es (
 			rhs[en][i].token.variable = to_v;
 }
 
+#endif
+
 /*
  * Substitute every instance of "v" in "equation" with "expression".
  *
@@ -789,7 +791,6 @@ subst_var_with_exp (
 	}
 	return substituted;
 }
-#endif
 
 /*
  * Return the base (minimum) parentheses level encountered in a Mathomatic "expression".
@@ -866,6 +867,16 @@ put_variable (token_type *equation, int *np, long v, int level)
 	equation[*np].level = level;
 	equation[*np].kind = VARIABLE;
 	equation[(*np)++].token.variable = v;
+}
+
+/*
+ * Append an operator and its right operand, which is a constant. This is also how a function is appended to its argument.
+ */
+void
+put_operation (token_type *equation, int *np, int op, double d, int level)
+{
+	put_operator(equation, np, op, level);
+	put_constant(equation, np, d, level);
 }
 
 /*

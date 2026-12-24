@@ -188,20 +188,16 @@ d_recurse (token_type *equation, int *np, int loc, int level, long v)
 			put_constant(scratch, &j, 2.0, level + 2);
 			put_operator(scratch, &j, TIMES, level + 2);
 			put_variable(scratch, &j, V_PI, level + 2);
-			put_operator(scratch, &j, POWER, level + 1);
-			put_constant(scratch, &j, (op == NORMCDF) ? -0.5 : 0.5, level + 1);
+			put_operation(scratch, &j, POWER, (op == NORMCDF) ? -0.5 : 0.5, level + 1);
 			put_operator(scratch, &j, TIMES, level);
 			put_variable(scratch, &j, V_E, level + 1);
 			put_operator(scratch, &j, POWER, level + 1);
 			put_expression(scratch, &j, &equation[loc], n, level + 5);
 			if (op == NORMINV) {
-				put_operator(scratch, &j, NORMINV, level + 4);
-				put_constant(scratch, &j, 1.0, level + 4);
+				put_operation(scratch, &j, NORMINV, 1.0, level + 4);
 			}
-			put_operator(scratch, &j, POWER, level + 3);
-			put_constant(scratch, &j, 2.0, level + 3);
-			put_operator(scratch, &j, TIMES, level + 2);
-			put_constant(scratch, &j, (op == NORMCDF) ? -0.5 : 0.5, level + 2);
+			put_operation(scratch, &j, POWER, 2.0, level + 3);
+			put_operation(scratch, &j, TIMES, (op == NORMCDF) ? -0.5 : 0.5, level + 2);
 			break;
 		case SINE:		/* cos(u) */
 		case COSINE:		/* -sin(u) */
@@ -210,17 +206,14 @@ d_recurse (token_type *equation, int *np, int loc, int level, long v)
 				put_operator(scratch, &j, TIMES, level);
 			}
 			put_expression(scratch, &j, &equation[loc], n, level + 2);
-			put_operator(scratch, &j, (op == SINE) ? COSINE : SINE, level + 1);
-			put_constant(scratch, &j, 1.0, level + 1);
+			put_operation(scratch, &j, (op == SINE) ? COSINE : SINE, 1.0, level + 1);
 			break;
 		case TANGENT:		/* 1+tan(u)^2 */
 			put_constant(scratch, &j, 1.0, level + 1);
 			put_operator(scratch, &j, PLUS, level + 1);
 			put_expression(scratch, &j, &equation[loc], n, level + 4);
-			put_operator(scratch, &j, TANGENT, level + 3);
-			put_constant(scratch, &j, 1.0, level + 3);
-			put_operator(scratch, &j, POWER, level + 2);
-			put_constant(scratch, &j, 2.0, level + 2);
+			put_operation(scratch, &j, TANGENT, 1.0, level + 3);
+			put_operation(scratch, &j, POWER, 2.0, level + 2);
 			break;
 		case ARCSINE:		/* (1-u^2)^(-1/2) */
 		case ARCCOSINE:		/* -(1-u^2)^(-1/2) */
@@ -232,10 +225,8 @@ d_recurse (token_type *equation, int *np, int loc, int level, long v)
 			put_constant(scratch, &j, 1.0, level + 2);
 			put_operator(scratch, &j, (op == ARCTANGENT) ? PLUS : MINUS, level + 2);
 			put_expression(scratch, &j, &equation[loc], n, level + 4);
-			put_operator(scratch, &j, POWER, level + 3);
-			put_constant(scratch, &j, 2.0, level + 3);
-			put_operator(scratch, &j, POWER, level + 1);
-			put_constant(scratch, &j, (op == ARCTANGENT) ? -1.0 : -0.5, level + 1);
+			put_operation(scratch, &j, POWER, 2.0, level + 3);
+			put_operation(scratch, &j, POWER, (op == ARCTANGENT) ? -1.0 : -0.5, level + 1);
 			break;
 		}
 		put_operator(scratch, &j, TIMES, level);

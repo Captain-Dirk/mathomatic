@@ -704,35 +704,9 @@ value_of (token_type *p1, int n, const double *values)
 		case FACTORIAL:
 			d = tgamma(d + 1.0);
 			break;
-		case LOGARITHM:
-			d = log(d);
-			break;
-		case NORMCDF:
-			d = normal_below(d);
-			break;
-		case NORMINV:
-			d = normal_inverse(d);
-			break;
-		case SINE:
-			d = sin(d);
-			break;
-		case COSINE:
-			d = cos(d);
-			break;
-		case TANGENT:
-			d = tan(d);
-			break;
-		case ARCSINE:
-			d = asin(d);
-			break;
-		case ARCCOSINE:
-			d = acos(d);
-			break;
-		case ARCTANGENT:
-			d = atan(d);
-			break;
 		default:
-			return NAN;
+			d = function_value(op, d);
+			break;
 		}
 	}
 	return d;

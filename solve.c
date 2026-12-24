@@ -85,8 +85,8 @@ static int	last_int_var = 0;
 
 #if	LIBRARY
 static int	other_solutions[8];	/* equation spaces with solutions found by solve_sub() besides its result */
-static int	n_other_solutions;
 #endif
+static int	n_other_solutions;
 
 #if	!LIBRARY
 /*
@@ -176,7 +176,7 @@ solve_sub (
     int *rightnp	/* pointer to length of RHS */
 )
 {
-	const int	n_left = max(*leftnp, 0), n_right = max(*rightnp, 0);
+	const int	n_left = max(*leftnp, 0), n_right = max(*rightnp, 0), n_other = n_other_solutions;
 	token_type	*saved;		/* copy of the equation */
 	jmp_buf		save_save;
 	volatile int	method;		/* 0 is the normal way, for the others see solve_by_method() */
@@ -206,6 +206,7 @@ solve_sub (
 			*leftnp = n_left;
 			blt(rightp, &saved[n_left], n_right * sizeof(token_type));
 			*rightnp = n_right;
+			n_other_solutions = n_other;
 		}
 		if (i != 0 || rv != 0 || wantn != 1 || wantp->kind != VARIABLE)
 			break;
@@ -377,24 +378,11 @@ no_simp:
 						}
 					}
 				}
-				switch (op) {
-				case TIMES:
-				case DIVIDE:
-				case POWER:
-				case LOGARITHM:
-				case NORMCDF:
-				case NORMINV:
-				case SINE:
-				case COSINE:
-				case TANGENT:
-				case ARCSINE:
-				case ARCCOSINE:
-				case ARCTANGENT:
+				if (op == TIMES || op == DIVIDE || op == POWER || IS_FUNCTION(op)) {
 					b1 = trhs;
 					op = PLUS;
 					for (p1 = b1; p1 < ep; p1++)
 						p1->level++;
-					break;
 				}
 				if (!g_of_f(op, b1, trhs, &n_trhs, tlhs, &n_tlhs))
 					return false;
@@ -907,11 +895,9 @@ end:
 #define	SHORT_SIZE	200	/* maximum number of tokens in a part of an equation that is set aside */
 
 typedef struct {
-	token_type	p[SHORT_SIZE];
+	token_type	p[2 * SHORT_SIZE + 20];		/* two parts can be combined */
 	int		n;
 } short_type;
-
-#define	KERNEL_SIZE	(2 * SHORT_SIZE + 20)
 
 static int
 set_aside (short_type *sp, token_type *p, int n)
@@ -1010,12 +996,12 @@ make_difference (token_type *leftp, int *leftnp, token_type *rightp, int rightn,
  * Return true if successful.
  */
 static int
-substitute_powers (long v, token_type *leftp, int *leftnp, token_type *rightp, int *rightnp, token_type *kernel, int *kernelnp)
+substitute_powers (long v, token_type *leftp, int *leftnp, token_type *rightp, int *rightnp, short_type *kernel)
 {
 	short_type	base, exponent;
 	double		ratios[MAX_PARTS], d1, d2, unit;
 	token_type	*p;
-	int		side, i, start, end, count, diff_sign, n = 0, *np;
+	int		side, i, k, start, end, count, diff_sign, n = 0, *np;
 
 	for (side = 0; side < 2; side++) {
 		p = side ? rightp : leftp;
@@ -1023,16 +1009,10 @@ substitute_powers (long v, token_type *leftp, int *leftnp, token_type *rightp, i
 		expand_side(p, np, true);
 		count = 0;
 		for (i = 1; i < *np; i += 2) {
-			if (p[i].token.operatr != POWER)
+			if (p[i].token.operatr != POWER || !get_operands(p, *np, i, &start, &end)
+			    || (k = found_var(&p[i+1], end - (i + 1), v)) == 0)
 				continue;
-			if (!get_operands(p, *np, i, &start, &end)) {
-				if (found_var(&p[start], end - start, v))
-					return false;
-				continue;
-			}
-			if (!found_var(&p[i+1], end - (i + 1), v))
-				continue;
-			count += found_var(&p[i+1], end - (i + 1), v);
+			count += k;
 			if (n >= MAX_PARTS)
 				return false;
 			if (n == 0) {
@@ -1066,26 +1046,20 @@ substitute_powers (long v, token_type *leftp, int *leftnp, token_type *rightp, i
 			if (p[i].token.operatr != POWER || !get_operands(p, *np, i, &start, &end)
 			    || !found_var(&p[i+1], end - (i + 1), v))
 				continue;
-			p[start+1] = p[i];
-			p[start].level = p[start+2].level = p[i].level;
-			p[start].kind = VARIABLE;
-			p[start].token.variable = V_SUBST;
-			p[start+2].kind = CONSTANT;
-			p[start+2].token.constant = ratios[n++];
-			blt(&p[start+3], &p[end], (*np - end) * sizeof(token_type));
-			*np -= end - (start + 3);
+			count = 0;
+			put_variable(scratch, &count, V_SUBST, 1);
+			put_operation(scratch, &count, POWER, ratios[n++], 1);
+			replace_part(p, np, start, end, count);
 			i = start + 1;
 		}
 	}
 	f_to_fraction(unit, &d1, &d2);
-	*kernelnp = 0;
-	put_expression(kernel, kernelnp, base.p, base.n, 2);
-	put_operator(kernel, kernelnp, POWER, 1);
-	put_expression(kernel, kernelnp, exponent.p, exponent.n, 3);
-	put_operator(kernel, kernelnp, TIMES, 2);
-	put_constant(kernel, kernelnp, d1, 2);
-	put_operator(kernel, kernelnp, DIVIDE, 2);
-	put_constant(kernel, kernelnp, d2, 2);
+	kernel->n = 0;
+	put_expression(kernel->p, &kernel->n, base.p, base.n, 2);
+	put_operator(kernel->p, &kernel->n, POWER, 1);
+	put_expression(kernel->p, &kernel->n, exponent.p, exponent.n, 3);
+	put_operation(kernel->p, &kernel->n, TIMES, d1, 2);
+	put_operation(kernel->p, &kernel->n, DIVIDE, d2, 2);
 	return true;
 }
 
@@ -1126,16 +1100,14 @@ take_logarithms (long v, token_type *leftp, int *leftnp, token_type *rightp, int
 			if (loc != fp->start + 1 || leftp[fp->start].kind != VARIABLE || leftp[fp->start].token.variable != V_E) {
 				put_operator(tlhs, &n_tlhs, TIMES, 2);
 				put_expression(tlhs, &n_tlhs, &leftp[fp->start], loc - fp->start, 4);
-				put_operator(tlhs, &n_tlhs, LOGARITHM, 3);
-				put_constant(tlhs, &n_tlhs, 1.0, 3);
+				put_operation(tlhs, &n_tlhs, LOGARITHM, 1.0, 3);
 			}
 			found = true;
 		}
 	}
 	if (!found)
 		return false;
-	put_operator(trhs, &n_trhs, LOGARITHM, 1);
-	put_constant(trhs, &n_trhs, 1.0, 1);
+	put_operation(trhs, &n_trhs, LOGARITHM, 1.0, 1);
 	blt(leftp, tlhs, n_tlhs * sizeof(token_type));
 	*leftnp = n_tlhs;
 	blt(rightp, trhs, n_trhs * sizeof(token_type));
@@ -1156,7 +1128,7 @@ combine_logarithms (long v, token_type *leftp, int *leftnp, token_type *rightp, 
 	short_type	first, coefficient;
 	double		ratios[MAX_PARTS], unit;
 	int		logs[MAX_PARTS];		/* the location of the logarithm in each term, or 0 */
-	int		i, j, n, n_factors, n_logs = 0;
+	int		i, j, n, n_factors, start, end, n_logs = 0;
 
 	make_difference(leftp, leftnp, rightp, *rightnp, false);
 	n = split_parts(leftp, 0, *leftnp, PLUS, MINUS, terms);
@@ -1200,12 +1172,10 @@ combine_logarithms (long v, token_type *leftp, int *leftnp, token_type *rightp, 
 	n_logs = 0;
 	for (i = 0; i < n; i++) {
 		if (logs[i]) {
-			for (j = logs[i] - 1; j > 0 && leftp[j-1].level > leftp[logs[i]].level; j--)
-				;
+			get_operands(leftp, *leftnp, logs[i], &start, &end);
 			put_operator(tlhs, &n_tlhs, TIMES, 1);
-			put_expression(tlhs, &n_tlhs, &leftp[j], logs[i] - j, 4);
-			put_operator(tlhs, &n_tlhs, POWER, 2);
-			put_constant(tlhs, &n_tlhs, ratios[n_logs++], 2);
+			put_expression(tlhs, &n_tlhs, &leftp[start], logs[i] - start, 4);
+			put_operation(tlhs, &n_tlhs, POWER, ratios[n_logs++], 2);
 		} else {
 			put_operator(trhs, &n_trhs, (terms[i].op == PLUS) ? MINUS : PLUS, 3);
 			put_expression(trhs, &n_trhs, &leftp[terms[i].start], terms[i].end - terms[i].start, 5);
@@ -1213,27 +1183,12 @@ combine_logarithms (long v, token_type *leftp, int *leftnp, token_type *rightp, 
 	}
 	put_operator(trhs, &n_trhs, DIVIDE, 2);
 	put_expression(trhs, &n_trhs, first.p, first.n, 4);
-	put_operator(trhs, &n_trhs, DIVIDE, 2);
-	put_constant(trhs, &n_trhs, unit, 2);
+	put_operation(trhs, &n_trhs, DIVIDE, unit, 2);
 	blt(leftp, tlhs, n_tlhs * sizeof(token_type));
 	*leftnp = n_tlhs;
 	blt(rightp, trhs, n_trhs * sizeof(token_type));
 	*rightnp = n_trhs;
 	return true;
-}
-
-/*
- * Replace a variable with the "n" tokens in scratch[] wherever it is.
- */
-static void
-replace_variable (token_type *equation, int *np, long v, int n)
-{
-	int	i;
-
-	for (i = *np - 1; i >= 0; i -= 2) {
-		if (equation[i].kind == VARIABLE && equation[i].token.variable == v)
-			replace_part(equation, np, i, i + 1, n);
-	}
 }
 
 /*
@@ -1288,14 +1243,81 @@ put_multiple_angle (token_type *equation, int *np, int k, int op, int level)
 			put_constant(equation, np, d, level + 1);
 			put_operator(equation, np, TIMES, level + 1);
 			put_variable(equation, np, V_SINE, level + 2);
-			put_operator(equation, np, POWER, level + 2);
-			put_constant(equation, np, i, level + 2);
+			put_operation(equation, np, POWER, i, level + 2);
 			put_operator(equation, np, TIMES, level + 1);
 			put_variable(equation, np, V_COSINE, level + 2);
-			put_operator(equation, np, POWER, level + 2);
-			put_constant(equation, np, k - i, level + 2);
+			put_operation(equation, np, POWER, k - i, level + 2);
 		}
 		d = d * (k - i) / (i + 1);
+	}
+}
+
+/*
+ * Append the angles of all sines, cosines, and tangents with variable "v" to "ratios", as multiples of the first one.
+ * If "split" is true, this is only for the terms with the variable, see split_angle().
+ *
+ * Return false if the variable is anywhere else, or if they are no multiples. "*no_multiplep" is set to true then.
+ */
+static int
+get_angles (long v, token_type *p, int n, int split, short_type *first, double *ratios, int *n_ratiosp, int *no_multiplep)
+{
+	short_type	variable, rest;
+	int		i, start, end, count = 0;
+
+	for (i = n - 2; i > 0; i -= 2) {	/* a function comes after its operand */
+		if (!IS_ANGLE(p[i].token.operatr) || !get_operands(p, n, i, &start, &end) || !found_var(&p[start], i - start, v))
+			continue;
+		count += found_var(&p[start], i - start, v);
+		if (*n_ratiosp >= MAX_PARTS)
+			return false;
+		if (!(split ? split_angle(&p[start], i - start, v, &variable, &rest) : set_aside(&variable, &p[start], i - start)))
+			return false;
+		if (*n_ratiosp == 0)
+			*first = variable;
+		if (!get_ratio(variable.p, variable.n, first->p, first->n, &ratios[(*n_ratiosp)++])) {
+			*no_multiplep = true;
+			return false;
+		}
+		i = start + 1;
+	}
+	return count == found_var(p, n, v);
+}
+
+/*
+ * Replace the same functions with V_SINE and V_COSINE of a single angle, "*ratiosp" is increased.
+ */
+static void
+replace_angles (long v, token_type *p, int *np, int split, double **ratiosp)
+{
+	short_type	variable, rest;
+	int		i, k, op, start, end, n;
+
+	for (i = *np - 2; i > 0; i -= 2) {
+		op = p[i].token.operatr;
+		if (!IS_ANGLE(op) || !get_operands(p, *np, i, &start, &end) || !found_var(&p[start], i - start, v))
+			continue;
+		if (split)
+			split_angle(&p[start], i - start, v, &variable, &rest);
+		k = (int) *(*ratiosp)++;
+		n = 0;
+		put_constant(scratch, &n, 0.0, 1);
+		for (; op; op = (op == TANGENT) ? COSINE : 0) {
+/* sin(k*a+b) = sin(k*a)*cos(b)+cos(k*a)*sin(b), cos(k*a+b) = cos(k*a)*cos(b)-sin(k*a)*sin(b), tan(x) = sin(x)/cos(x): */
+			put_operator(scratch, &n, (n > 1) ? DIVIDE : PLUS, (n > 1) ? 2 : 1);
+			put_multiple_angle(scratch, &n, k, (op == COSINE) ? COSINE : SINE, 5);
+			if (split) {
+				put_operator(scratch, &n, TIMES, 4);
+				put_expression(scratch, &n, rest.p, rest.n, 6);
+				put_operation(scratch, &n, COSINE, 1.0, 5);
+				put_operator(scratch, &n, (op == COSINE) ? MINUS : PLUS, 3);
+				put_multiple_angle(scratch, &n, k, (op == COSINE) ? SINE : COSINE, 5);
+				put_operator(scratch, &n, TIMES, 4);
+				put_expression(scratch, &n, rest.p, rest.n, 6);
+				put_operation(scratch, &n, SINE, 1.0, 5);
+			}
+		}
+		replace_part(p, np, start, end, n);
+		i = start + 1;
 	}
 }
 
@@ -1309,90 +1331,46 @@ put_multiple_angle (token_type *equation, int *np, int k, int op, int level)
 static int
 substitute_angles (long v, token_type *leftp, int *leftnp, token_type *rightp, int *rightnp, short_type *angle)
 {
-	short_type	first, variable, rest;
-	double		ratios[MAX_PARTS], numerator, denominator, unit;
-	token_type	*p;
-	int		pass, side, i, k, op, start, end, count, split = false, n = 0, *np;
+	short_type	first;
+	double		ratios[MAX_PARTS], *ratiop = ratios, numerator, denominator, unit;
+	int		i, n, split, no_multiple;
 
-/* The first pass is for the multiples of the whole angle, the second only for the part with the variable, */
-/* and the last replaces the functions. */
-	for (pass = 0; pass < 3; pass++) {
-		if (pass == 1 && !split)
-			continue;
-		if (pass == 2) {
-			if (n < 2 || !make_integers(ratios, n, &unit))
-				return false;
-			for (i = 0; i < n; i++) {
-				if (fabs(ratios[i]) > 4.0)
-					return false;
-			}
-		}
+/* Try multiples of the whole angles first, then only of the part with the variable: */
+	for (split = false;; split = true) {
 		n = 0;
-		for (side = 0; side < 2 && !(pass == 0 && split); side++) {
-			p = side ? rightp : leftp;
-			np = side ? rightnp : leftnp;
-			count = 0;
-			for (i = *np - 2; i > 0; i -= 2) {	/* a function comes after its operand */
-				op = p[i].token.operatr;
-				if (!IS_ANGLE(op) || !get_operands(p, *np, i, &start, &end) || !found_var(&p[start], i - start, v))
-					continue;
-				if (split && !split_angle(&p[start], i - start, v, &variable, &rest))
-					return false;
-				if (pass == 2) {
-					k = (int) ratios[n++];
-					count = 0;
-					put_constant(scratch, &count, 0.0, 1);
-					for (; op; op = (op == TANGENT) ? COSINE : 0) {
-/* sin(k*a+b) = sin(k*a)*cos(b)+cos(k*a)*sin(b), cos(k*a+b) = cos(k*a)*cos(b)-sin(k*a)*sin(b), tan(x) = sin(x)/cos(x): */
-						put_operator(scratch, &count, (count > 1) ? DIVIDE : PLUS, (count > 1) ? 2 : 1);
-						put_multiple_angle(scratch, &count, k, (op == COSINE) ? COSINE : SINE, 5);
-						if (split) {
-							put_operator(scratch, &count, TIMES, 4);
-							put_expression(scratch, &count, rest.p, rest.n, 6);
-							put_operator(scratch, &count, COSINE, 5);
-							put_constant(scratch, &count, 1.0, 5);
-							put_operator(scratch, &count, (op == COSINE) ? MINUS : PLUS, 3);
-							put_multiple_angle(scratch, &count, k, (op == COSINE) ? SINE : COSINE, 5);
-							put_operator(scratch, &count, TIMES, 4);
-							put_expression(scratch, &count, rest.p, rest.n, 6);
-							put_operator(scratch, &count, SINE, 5);
-							put_constant(scratch, &count, 1.0, 5);
-						}
-					}
-					replace_part(p, np, start, end, count);
-					i = start + 1;
-					continue;
-				}
-				count += found_var(&p[start], i - start, v);
-				if (n >= MAX_PARTS)
-					return false;
-				if (!split && !set_aside(&variable, &p[start], i - start))
-					return false;
-				if (n == 0)
-					first = variable;
-				if (!get_ratio(variable.p, variable.n, first.p, first.n, &ratios[n])) {
-					if (split)
-						return false;
-					split = true;		/* try again */
-					break;
-				}
-				n++;
-				i = start + 1;
-			}
-			if (pass < 2 && !(pass == 0 && split) && count != found_var(p, *np, v))
-				return false;
-		}
+		no_multiple = false;
+		if (get_angles(v, leftp, *leftnp, split, &first, ratios, &n, &no_multiple)
+		    && get_angles(v, rightp, *rightnp, split, &first, ratios, &n, &no_multiple))
+			break;
+		if (split || !no_multiple)
+			return false;
 	}
-	expand_side(leftp, leftnp, false);
-	expand_side(rightp, rightnp, false);
+	if (n < 2 || !make_integers(ratios, n, &unit))
+		return false;
+	for (i = 0; i < n; i++) {
+		if (fabs(ratios[i]) > 4.0)
+			return false;
+	}
+	replace_angles(v, leftp, leftnp, split, &ratiop);
+	replace_angles(v, rightp, rightnp, split, &ratiop);
 	f_to_fraction(unit, &numerator, &denominator);
 	angle->n = 0;
 	put_expression(angle->p, &angle->n, first.p, first.n, 3);
-	put_operator(angle->p, &angle->n, TIMES, 2);
-	put_constant(angle->p, &angle->n, numerator, 2);
-	put_operator(angle->p, &angle->n, DIVIDE, 2);
-	put_constant(angle->p, &angle->n, denominator, 2);
+	put_operation(angle->p, &angle->n, TIMES, numerator, 2);
+	put_operation(angle->p, &angle->n, DIVIDE, denominator, 2);
 	return true;
+}
+
+/*
+ * Append 1+v^2 or 1-v^2.
+ */
+static void
+put_one_and_square (token_type *equation, int *np, int op, long v, int level)
+{
+	put_constant(equation, np, 1.0, level);
+	put_operator(equation, np, op, level);
+	put_variable(equation, np, v, level + 1);
+	put_operation(equation, np, POWER, 2.0, level + 1);
 }
 
 /*
@@ -1411,14 +1389,29 @@ replace_even_powers (token_type *equation, int *np, long from, int op, long to, 
 			continue;
 		equation[i+2].token.constant *= power / 2.0;
 		n = 0;
-		put_constant(scratch, &n, 1.0, 2);
-		put_operator(scratch, &n, op, 2);
-		put_variable(scratch, &n, to, 3);
-		put_operator(scratch, &n, POWER, 3);
-		put_constant(scratch, &n, 2.0, 3);
+		put_one_and_square(scratch, &n, op, to, 2);
 		replace_part(equation, np, i, i + 1, n);
 		i += n - 1;
 	}
+}
+
+/*
+ * Return true if a term has the factor V_SINE or V_COSINE, or a power of that.
+ */
+static int
+has_factor (token_type *p, part_type *term, long factor)
+{
+	part_type	factors[MAX_PARTS];
+	int		i, k;
+
+	for (i = split_parts(p, term->start, term->end, TIMES, DIVIDE, factors) - 1; i >= 0; i--) {
+		k = factors[i].start;
+		if (factors[i].op == TIMES && p[k].kind == VARIABLE && p[k].token.variable == factor
+		    && (factors[i].end == k + 1 || (factors[i].end == k + 3 && p[k+1].token.operatr == POWER
+		    && p[k+2].kind == CONSTANT && p[k+2].token.constant > 1.0)))
+			return true;
+	}
+	return false;
 }
 
 /*
@@ -1430,43 +1423,22 @@ replace_even_powers (token_type *equation, int *np, long from, int op, long to, 
 static int
 remove_factor (token_type *leftp, int *leftnp, token_type *rightp, int *rightnp, long factor)
 {
-	part_type	terms[MAX_PARTS], factors[MAX_PARTS];
-	int		pass, i, j, k, n, n_terms, removed = false;
+	part_type	terms[MAX_PARTS];
+	int		i, n_terms, removed = false;
 
-	for (;;) {
+	for (;; removed = true) {
 		make_difference(leftp, leftnp, rightp, *rightnp, false);
 		*rightnp = 0;
 		put_constant(rightp, rightnp, 0.0, 1);
 		n_terms = split_parts(leftp, 0, *leftnp, PLUS, MINUS, terms);
-/* The first pass only looks if every term has the factor: */
-		for (pass = 0; pass < 2; pass++) {
-			for (i = 0; i < n_terms; i++) {
-				n = split_parts(leftp, terms[i].start, terms[i].end, TIMES, DIVIDE, factors);
-				for (j = 0; j < n; j++) {
-					k = factors[j].start;
-					if (factors[j].op != TIMES || leftp[k].kind != VARIABLE || leftp[k].token.variable != factor)
-						continue;
-					if (factors[j].end == k + 1) {
-						if (pass) {
-							leftp[k].kind = CONSTANT;
-							leftp[k].token.constant = 1.0;
-						}
-						break;
-					}
-					if (factors[j].end == k + 3 && leftp[k+1].token.operatr == POWER
-					    && leftp[k+2].kind == CONSTANT && leftp[k+2].token.constant > 1.0) {
-						if (pass)
-							leftp[k+2].token.constant -= 1.0;
-						break;
-					}
-				}
-				if (j >= n)
-					return removed;
-			}
-		}
-		if (n_terms == 0)
+		for (i = 0; i < n_terms && has_factor(leftp, &terms[i], factor); i++)
+			;
+		if (n_terms == 0 || i < n_terms)
 			return removed;
-		removed = true;
+		for (i = 0; i < *leftnp; i++)
+			leftp[i].level++;
+		put_operator(leftp, leftnp, DIVIDE, 1);		/* make_difference() expands this */
+		put_variable(leftp, leftnp, factor, 1);
 	}
 }
 
@@ -1485,8 +1457,7 @@ add_solution (long v, short_type *angle, int op)
 	en = next_espace();
 	n_lhs[en] = n_rhs[en] = 0;
 	put_expression(lhs[en], &n_lhs[en], angle->p, angle->n, 2);
-	put_operator(lhs[en], &n_lhs[en], op, 1);
-	put_constant(lhs[en], &n_lhs[en], 1.0, 1);
+	put_operation(lhs[en], &n_lhs[en], op, 1.0, 1);
 	put_constant(rhs[en], &n_rhs[en], 0.0, 1);
 	want.level = 1;
 	want.kind = VARIABLE;
@@ -1512,8 +1483,8 @@ static int
 solve_for_angle (int way, long v, token_type *leftp, int *leftnp, token_type *rightp, int *rightnp)
 {
 	short_type	angle;
-	token_type	want, *p;
-	int		side, n, op, *np;
+	token_type	want;
+	int		side, n, op;
 	int		zero = 0;	/* a function that solves the equation if it is zero */
 
 	if (!substitute_angles(v, leftp, leftnp, rightp, rightnp, &angle))
@@ -1532,60 +1503,43 @@ solve_for_angle (int way, long v, token_type *leftp, int *leftnp, token_type *ri
 	want.kind = VARIABLE;
 	want.token.variable = (way == 1) ? V_SINE : (way == 2) ? V_COSINE : V_SUBST;
 	op = (way == 1) ? SINE : (way == 2) ? COSINE : TANGENT;
-	for (side = 0; side < 2; side++) {
-		p = side ? rightp : leftp;
-		np = side ? rightnp : leftnp;
-		switch (way) {
-		case 1:
-			replace_even_powers(p, np, V_COSINE, MINUS, V_SINE, 1.0);
-			break;
-		case 2:
-			replace_even_powers(p, np, V_SINE, MINUS, V_COSINE, 1.0);
-			break;
-		case 3:
-			n = 0;
-			put_variable(scratch, &n, V_SUBST, 1);
-			put_operator(scratch, &n, TIMES, 1);
-			put_variable(scratch, &n, V_COSINE, 1);
-			replace_variable(p, np, V_SINE, n);
-			expand_side(p, np, false);
-			replace_even_powers(p, np, V_COSINE, PLUS, V_SUBST, -1.0);
-			break;
-		default:
-			n = 0;
-			put_constant(scratch, &n, 1.0, 2);
-			put_operator(scratch, &n, MINUS, 2);
-			put_variable(scratch, &n, V_SUBST, 3);
-			put_operator(scratch, &n, POWER, 3);
-			put_constant(scratch, &n, 2.0, 3);
-			put_operator(scratch, &n, DIVIDE, 1);
-			put_constant(scratch, &n, 1.0, 2);
-			put_operator(scratch, &n, PLUS, 2);
-			put_variable(scratch, &n, V_SUBST, 3);
-			put_operator(scratch, &n, POWER, 3);
-			put_constant(scratch, &n, 2.0, 3);
-			replace_variable(p, np, V_COSINE, n);
-			n = 0;
-			put_constant(scratch, &n, 2.0, 1);
-			put_operator(scratch, &n, TIMES, 1);
-			put_variable(scratch, &n, V_SUBST, 1);
-			put_operator(scratch, &n, DIVIDE, 1);
-			put_constant(scratch, &n, 1.0, 2);
-			put_operator(scratch, &n, PLUS, 2);
-			put_variable(scratch, &n, V_SUBST, 3);
-			put_operator(scratch, &n, POWER, 3);
-			put_constant(scratch, &n, 2.0, 3);
-			replace_variable(p, np, V_SINE, n);
-			break;
-		}
+/* The right side is zero here, see remove_factor(). */
+	switch (way) {
+	case 1:
+		replace_even_powers(leftp, leftnp, V_COSINE, MINUS, V_SINE, 1.0);
+		break;
+	case 2:
+		replace_even_powers(leftp, leftnp, V_SINE, MINUS, V_COSINE, 1.0);
+		break;
+	case 3:
+		n = 0;
+		put_variable(scratch, &n, V_SUBST, 1);
+		put_operator(scratch, &n, TIMES, 1);
+		put_variable(scratch, &n, V_COSINE, 1);
+		subst_var_with_exp(leftp, leftnp, scratch, n, V_SINE);
+		expand_side(leftp, leftnp, false);
+		replace_even_powers(leftp, leftnp, V_COSINE, PLUS, V_SUBST, -1.0);
+		break;
+	default:
+		n = 0;
+		put_one_and_square(scratch, &n, MINUS, V_SUBST, 2);
+		put_operator(scratch, &n, DIVIDE, 1);
+		put_one_and_square(scratch, &n, PLUS, V_SUBST, 2);
+		subst_var_with_exp(leftp, leftnp, scratch, n, V_COSINE);
+		n = 0;
+		put_constant(scratch, &n, 2.0, 1);
+		put_operator(scratch, &n, TIMES, 1);
+		put_variable(scratch, &n, V_SUBST, 1);
+		put_operator(scratch, &n, DIVIDE, 1);
+		put_one_and_square(scratch, &n, PLUS, V_SUBST, 2);
+		subst_var_with_exp(leftp, leftnp, scratch, n, V_SINE);
+		break;
 	}
 	if (zero && !found_var(leftp, *leftnp, V_SINE) && !found_var(leftp, *leftnp, V_COSINE) && !found_var(leftp, *leftnp, V_SUBST)) {
 /* nothing is left of the equation, for example of sin(x)*cos(x) = 0 */
 		op = zero;
 		way = 0;
-		*rightnp = 0;
-		put_constant(rightp, rightnp, 0.0, 1);
-	} else if (!found_var(leftp, *leftnp, want.token.variable) && !found_var(rightp, *rightnp, want.token.variable)) {
+	} else if (!found_var(leftp, *leftnp, want.token.variable)) {
 		return false;
 	} else if (solve_recurse(&want, 1, leftp, leftnp, rightp, rightnp) <= 0
 	    || found_var(rightp, *rightnp, V_SINE) || found_var(rightp, *rightnp, V_COSINE) || found_var(rightp, *rightnp, V_SUBST))
@@ -1594,10 +1548,8 @@ solve_for_angle (int way, long v, token_type *leftp, int *leftnp, token_type *ri
 	simpa_repeat_side(rightp, rightnp, false, false);
 	*leftnp = 0;
 	put_expression(leftp, leftnp, angle.p, angle.n, 3);
-	put_operator(leftp, leftnp, DIVIDE, 2);
-	put_constant(leftp, leftnp, (way == 4) ? 2.0 : 1.0, 2);
-	put_operator(leftp, leftnp, op, 1);
-	put_constant(leftp, leftnp, 1.0, 1);
+	put_operation(leftp, leftnp, DIVIDE, (way == 4) ? 2.0 : 1.0, 2);
+	put_operation(leftp, leftnp, op, 1.0, 1);
 	return true;
 }
 
@@ -1608,25 +1560,23 @@ solve_for_angle (int way, long v, token_type *leftp, int *leftnp, token_type *ri
 static int
 solve_by_method (int method, long v, token_type *leftp, int *leftnp, token_type *rightp, int *rightnp)
 {
-	token_type	kernel[KERNEL_SIZE], want;
-	int		n_kernel, rv;
-#if	LIBRARY
-	int		n_other = n_other_solutions;
-#endif
+	short_type	kernel;
+	token_type	want;
+	int		rv;
 
 	want.level = 1;
 	want.kind = VARIABLE;
 	want.token.variable = V_SUBST;
 	switch (method) {
 	case 1:
-		if (!substitute_powers(v, leftp, leftnp, rightp, rightnp, kernel, &n_kernel))
+		if (!substitute_powers(v, leftp, leftnp, rightp, rightnp, &kernel))
 			return false;
 		debug_string(1, _("Substituting the powers:"));
 		rv = solve_recurse(&want, 1, leftp, leftnp, rightp, rightnp);
 		if (rv <= 0)
 			return rv;
-		blt(leftp, kernel, n_kernel * sizeof(token_type));
-		*leftnp = n_kernel;
+		blt(leftp, kernel.p, kernel.n * sizeof(token_type));
+		*leftnp = kernel.n;
 		break;
 	case 2:
 		if (!take_logarithms(v, leftp, leftnp, rightp, rightnp))
@@ -1642,12 +1592,7 @@ solve_by_method (int method, long v, token_type *leftp, int *leftnp, token_type 
 		break;
 	}
 	want.token.variable = v;
-	rv = solve_sub(&want, 1, leftp, leftnp, rightp, rightnp);
-#if	LIBRARY
-	if (rv <= 0)
-		n_other_solutions = n_other;
-#endif
-	return rv;
+	return solve_sub(&want, 1, leftp, leftnp, rightp, rightnp);
 }
 
 /*
@@ -2040,76 +1985,37 @@ g_of_f (
 	case DIVIDE:
 	case POWER:
 	case MODULUS:
-	case LOGARITHM:
-	case NORMCDF:
-	case NORMINV:
-	case SINE:
-	case COSINE:
-	case TANGENT:
-	case ARCSINE:
-	case ARCCOSINE:
-	case ARCTANGENT:
 		break;
 	default:
-		return false;
+		if (!IS_FUNCTION(op))
+			return false;
+		break;
 	}
 	for (p1 = operandp + 1; p1 < ep; p1 += 2) {
 		if (p1->level == 1) {
-			switch (p1->token.operatr) {
-			case FACTORIAL:
-			case LOGARITHM:
-			case NORMCDF:
-			case NORMINV:
-			case SINE:
-			case COSINE:
-			case TANGENT:
-			case ARCSINE:
-			case ARCCOSINE:
-			case ARCTANGENT:
-				op = PLUS;
-				continue;
-			case MODULUS:
+			if (p1->token.operatr == MODULUS)
 				operandp = p1 + 1;
-				continue;
-			}
-			break;
+			else if (p1->token.operatr >= FACTORIAL)
+				op = PLUS;
+			else
+				break;
 		}
 	}
 	operandn = p1 - operandp;
-	if (op == NORMCDF || op == NORMINV) {
+	if (IS_FUNCTION(op) && op != LOGARITHM) {
 		debug_string(1, _("Applying the inverse function to both equation sides:"));
-		if (*side2np + 2 > n_tokens) {
-			error_huge();
-		}
-		for (p2 = side2p; p2 < &side2p[*side2np]; p2++) {
-			p2->level++;
-		}
-		p2->level = 1;
-		p2->kind = OPERATOR;
-		p2->token.operatr = (op == NORMCDF) ? NORMINV : NORMCDF;
-		p2++;
-		*p2 = one_token;
-		p2->level = 1;
-		*side2np += 2;
-		*side1np = (operandp - 1) - side1p;
-		return true;
-	}
-	if (IS_TRIG(op)) {
-		debug_string(1, _("Applying the inverse trigonometric function to both equation sides:"));
 		if (*side2np + 20 > n_tokens) {
 			error_huge();
 		}
 		for (p2 = side2p; p2 < &side2p[*side2np]; p2++) {
 			p2->level += 4;
 		}
-		put_operator(side2p, side2np, inverse_function(op), 4);
-		put_constant(side2p, side2np, 1.0, 4);
+		put_operation(side2p, side2np, inverse_function(op), 1.0, 4);
 /* All solutions within one period: +/-acos(y), and asin(y) or pi-asin(y), this is +/-(asin(y)-pi/2)+pi/2. */
 		if (op == SINE) {
 			put_operator(side2p, side2np, MINUS, 3);
 			put_variable(side2p, side2np, V_PI, 4);
-			put_operator(side2p, side2np, DIVIDE, 4);
-			put_constant(side2p, side2np, 2.0, 4);
+			put_operation(side2p, side2np, DIVIDE, 2.0, 4);
 		}
 		if (op == SINE || op == COSINE) {
 			put_operator(side2p, side2np, TIMES, 2);
@@ -2119,8 +2025,7 @@ g_of_f (
 		if (op == SINE) {
 			put_operator(side2p, side2np, PLUS, 1);
 			put_variable(side2p, side2np, V_PI, 2);
-			put_operator(side2p, side2np, DIVIDE, 2);
-			put_constant(side2p, side2np, 2.0, 2);
+			put_operation(side2p, side2np, DIVIDE, 2.0, 2);
 		}
 		*side1np = (operandp - 1) - side1p;
 		return true;
@@ -2529,7 +2434,7 @@ eval_operator (approx_type a, int op, approx_type b)
 		break;
 	case SINE:
 	case COSINE:
-		r.value = (op == SINE) ? sin(a.value) : cos(a.value);
+		r.value = function_value(op, a.value);
 		r.error = a.error;
 		break;
 	case TANGENT:
@@ -2542,7 +2447,7 @@ eval_operator (approx_type a, int op, approx_type b)
 	case ARCCOSINE:
 		if (fabs(a.value) <= 1.0 + a.error) {
 			d = max(min(a.value, 1.0), -1.0);
-			r.value = (op == ARCSINE) ? asin(d) : acos(d);
+			r.value = function_value(op, d);
 			d = 1.0 - d * d;
 			r.error = (d > 4.0 * a.error) ? 2.0 * a.error / sqrt(d) : 2.0 * sqrt(a.error);
 		}
