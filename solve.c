@@ -74,6 +74,9 @@ static int increase(double d, long v);
 static int poly_solve(long v);
 static int g_of_f(int op, token_type *operandp, token_type *side1p, int *side1np, token_type *side2p, int *side2np);
 static int flip(token_type *side1p, int *side1np, token_type *side2p, int *side2np);
+static int solve_by_method(int method, long v, token_type *leftp, int *leftnp, token_type *rightp, int *rightnp);
+
+#define	SOLVE_METHODS	3	/* number of ways to solve an equation if the normal one fails */
 
 static int	repeat_count;
 static int	prev_n1, prev_n2;
@@ -171,6 +174,7 @@ solve_sub (
 	const int	n_left = max(*leftnp, 0), n_right = max(*rightnp, 0);
 	token_type	*saved;		/* copy of the equation */
 	jmp_buf		save_save;
+	volatile int	method;		/* 0 is the normal way, for the others see solve_by_method() */
 	int		i;
 	int		rv = 0;
 
@@ -182,16 +186,26 @@ solve_sub (
 	blt(saved, leftp, n_left * sizeof(token_type));
 	blt(&saved[n_left], rightp, n_right * sizeof(token_type));
 	blt(save_save, jmp_save, sizeof(jmp_save));
-	if ((i = setjmp(jmp_save)) == 0) {
-		rv = solve_recurse(wantp, wantn, leftp, leftnp, rightp, rightnp);
+	for (method = 0; method <= SOLVE_METHODS; method++) {
+		if ((i = setjmp(jmp_save)) == 0) {
+			if (method)
+				rv = solve_by_method(method, wantp->token.variable, leftp, leftnp, rightp, rightnp);
+			else
+				rv = solve_recurse(wantp, wantn, leftp, leftnp, rightp, rightnp);
+		} else if (method && i == 14) {
+			rv = i = 0;		/* it was only a try */
+		}
+		partial_flag = true;		/* might have been changed temporarily */
+		if (i != 0 || rv <= 0) {
+			blt(leftp, saved, n_left * sizeof(token_type));
+			*leftnp = n_left;
+			blt(rightp, &saved[n_left], n_right * sizeof(token_type));
+			*rightnp = n_right;
+		}
+		if (i != 0 || rv != 0 || wantn != 1 || wantp->kind != VARIABLE)
+			break;
 	}
 	blt(jmp_save, save_save, sizeof(jmp_save));
-	if (i != 0 || rv <= 0) {
-		blt(leftp, saved, n_left * sizeof(token_type));
-		*leftnp = n_left;
-		blt(rightp, &saved[n_left], n_right * sizeof(token_type));
-		*rightnp = n_right;
-	}
 	free(saved);
 	if (i != 0) {
 		longjmp(jmp_save, i);
@@ -875,6 +889,478 @@ end:
 	simp_loop(trhs, &n_trhs);
 	list_tdebug(1);
 	goto isolate;
+}
+
+/* ---------------- solving by substitution ---------------- */
+
+#define	SHORT_SIZE	200	/* maximum number of tokens in a part of an equation that is set aside */
+#define	MAX_PARTS	50	/* maximum number of parts containing the solve variable */
+
+typedef struct {
+	token_type	p[SHORT_SIZE];
+	int		n;
+} short_type;
+
+#define	KERNEL_SIZE	(2 * SHORT_SIZE + 20)
+
+static int
+set_aside (short_type *sp, const token_type *p, int n)
+{
+	if (n > SHORT_SIZE)
+		return false;
+	blt(sp->p, p, n * sizeof(token_type));
+	sp->n = n;
+	return true;
+}
+
+/*
+ * Append an expression to another one, with its lowest level of parentheses set to "level".
+ * The next two append an operator and a number.
+ */
+static void
+put_expression (token_type *equation, int *np, const token_type *p, int n, int level)
+{
+	int	i;
+
+	if (*np + n + 10 > n_tokens)
+		error_huge();
+	level -= min_level((token_type *) p, n);
+	for (i = 0; i < n; i++) {
+		equation[*np] = p[i];
+		equation[(*np)++].level += level;
+	}
+}
+
+static void
+put_operator (token_type *equation, int *np, int op, int level)
+{
+	equation[*np].level = level;
+	equation[*np].kind = OPERATOR;
+	equation[(*np)++].token.operatr = op;
+}
+
+static void
+put_constant (token_type *equation, int *np, double d, int level)
+{
+	equation[*np].level = level;
+	equation[*np].kind = CONSTANT;
+	equation[(*np)++].token.constant = d;
+}
+
+static void
+put_variable (token_type *equation, int *np, long v, int level)
+{
+	equation[*np].level = level;
+	equation[*np].kind = VARIABLE;
+	equation[(*np)++].token.variable = v;
+}
+
+/*
+ * Get the operands of the operator at "loc": the left one starts at "*startp", the right one ends before "*endp".
+ *
+ * Return false if there are more operators on the same level.
+ */
+static int
+get_operands (const token_type *equation, int n, int loc, int *startp, int *endp)
+{
+	int	start, end, level = equation[loc].level;
+
+	for (start = loc - 1; start > 0 && equation[start-1].level > level; start--)
+		;
+	for (end = loc + 2; end < n && equation[end].level > level; end += 2)
+		;
+	*startp = start;
+	*endp = end;
+	return !((start > 0 && equation[start-1].level == level) || (end < n && equation[end].level == level));
+}
+
+typedef struct {
+	int	start, end;	/* where it is, without the operator after it */
+	int	op;		/* the operator before it */
+} part_type;
+
+/*
+ * Split a sum into its terms, if "op1" is PLUS and "op2" is MINUS, or a product into its factors
+ * for TIMES and DIVIDE. Anything else is a single part.
+ *
+ * Return the number of parts, 0 if there are too many.
+ */
+static int
+split_parts (const token_type *p, int start, int end, int op1, int op2, part_type *parts)
+{
+	int	i, n = 0, level = min_level((token_type *) &p[start], end - start);
+
+	parts[0].start = start;
+	parts[0].op = op1;
+	for (i = start + 1; i < end; i += 2) {
+		if (p[i].level > level)
+			continue;
+		if (p[i].token.operatr != op1 && p[i].token.operatr != op2)
+			break;
+		parts[n].end = i;
+		if (++n >= MAX_PARTS)
+			return 0;
+		parts[n].start = i + 1;
+		parts[n].op = p[i].token.operatr;
+	}
+	parts[n].end = end;
+	return n + 1;
+}
+
+/*
+ * Return the location of the outermost operator of an expression, 0 if there is none or more than one.
+ */
+static int
+outer_operator (const token_type *p, int start, int end)
+{
+	int	i, loc = 0, level = min_level((token_type *) &p[start], end - start);
+
+	for (i = start + 1; i < end; i += 2) {
+		if (p[i].level == level) {
+			if (loc)
+				return 0;
+			loc = i;
+		}
+	}
+	return loc;
+}
+
+/*
+ * Return true if the first expression is a multiple of the second, which is stored in "*ratiop".
+ * Uses tlhs[], the expressions may not be there.
+ */
+static int
+get_ratio (const token_type *p1, int n1, const token_type *p2, int n2, double *ratiop)
+{
+	n_tlhs = 0;
+	put_expression(tlhs, &n_tlhs, p1, n1, 2);
+	put_operator(tlhs, &n_tlhs, DIVIDE, 1);
+	put_expression(tlhs, &n_tlhs, p2, n2, 2);
+	mid_simp_side(tlhs, &n_tlhs);
+	return get_constant(tlhs, n_tlhs, ratiop) && isfinite(*ratiop) && *ratiop != 0.0;
+}
+
+/*
+ * Make integers without a common factor from all ratios, by dividing them by "*unitp".
+ *
+ * Return false if this is not possible with small ones.
+ */
+static int
+make_integers (double *ratios, int n, double *unitp)
+{
+	double	numerator, denominator, common = 1.0, divisor = 0.0;
+	int	i, negative = 0;
+
+	for (i = 0; i < n; i++) {
+		if (!f_to_fraction(ratios[i], &numerator, &denominator) || denominator > 1000.0)
+			return false;
+		common *= denominator / gcd(common, denominator);
+		if (common > 1000.0)
+			return false;
+	}
+	for (i = 0; i < n; i++) {
+		ratios[i] = my_round(ratios[i] * common);
+		if (fabs(ratios[i]) > 1000.0)
+			return false;
+		divisor = gcd(divisor, ratios[i]);
+		negative += (ratios[i] < 0.0);
+	}
+	if (negative == n)
+		divisor = -divisor;
+	for (i = 0; i < n; i++)
+		ratios[i] /= divisor;
+	*unitp = divisor / common;
+	return true;
+}
+
+/*
+ * Expand an equation side, including divisions of sums.
+ * If "powers" is true, also expand a^(b + c) to a^b*a^c.
+ */
+static void
+expand_side (token_type *equation, int *np, int powers)
+{
+	partial_flag = false;
+	uf_tsimp(equation, np);
+	partial_flag = true;
+	if (powers) {
+		uf_allpower(equation, np);
+		elim_loop(equation, np);
+	}
+}
+
+/*
+ * Make the left side the difference of both, expanded.
+ */
+static void
+make_difference (token_type *leftp, int *leftnp, const token_type *rightp, int rightn, int powers)
+{
+	int	i;
+
+	for (i = 0; i < *leftnp; i++)
+		leftp[i].level++;
+	put_operator(leftp, leftnp, MINUS, 1);
+	put_expression(leftp, leftnp, rightp, rightn, 2);
+	expand_side(leftp, leftnp, powers);
+}
+
+/*
+ * If the solve variable is only in exponents, and these are multiples of each other,
+ * replace all these powers with powers of V_SUBST. For example, e^(2*x) + e^-x becomes t^2 + t^-1.
+ * What V_SUBST stands for is stored in "kernel".
+ *
+ * Return true if successful.
+ */
+static int
+substitute_powers (long v, token_type *leftp, int *leftnp, token_type *rightp, int *rightnp, token_type *kernel, int *kernelnp)
+{
+	short_type	base, exponent;
+	double		ratios[MAX_PARTS], d1, d2, unit;
+	token_type	*p;
+	int		side, i, start, end, count, diff_sign, n = 0, *np;
+
+	for (side = 0; side < 2; side++) {
+		p = side ? rightp : leftp;
+		np = side ? rightnp : leftnp;
+		expand_side(p, np, true);
+		count = 0;
+		for (i = 1; i < *np; i += 2) {
+			if (p[i].token.operatr != POWER)
+				continue;
+			if (!get_operands(p, *np, i, &start, &end)) {
+				if (found_var(&p[start], end - start, v))
+					return false;
+				continue;
+			}
+			if (!found_var(&p[i+1], end - (i + 1), v))
+				continue;
+			count += found_var(&p[i+1], end - (i + 1), v);
+			if (n >= MAX_PARTS)
+				return false;
+			if (n == 0) {
+				if (!set_aside(&base, &p[start], i - start) || !set_aside(&exponent, &p[i+1], end - (i + 1)))
+					return false;
+				ratios[0] = 1.0;
+			} else {
+				if (!get_ratio(&p[i+1], end - (i + 1), exponent.p, exponent.n, &ratios[n]))
+					return false;
+				if (!se_compare(&p[start], i - start, base.p, base.n, &diff_sign) || diff_sign) {
+/* powers of different numbers, like 2^x and 4^x: */
+					if (!get_constant(&p[start], i - start, &d1) || !get_constant(base.p, base.n, &d2)
+					    || !(d1 > 0.0) || !(d2 > 0.0) || d1 == 1.0 || d2 == 1.0)
+						return false;
+					ratios[n] *= log(d1) / log(d2);
+				}
+			}
+			n++;
+			i = end - 2;
+		}
+		if (count != found_var(p, *np, v))
+			return false;
+	}
+	if (n < 2 || !make_integers(ratios, n, &unit))
+		return false;
+	n = 0;
+	for (side = 0; side < 2; side++) {
+		p = side ? rightp : leftp;
+		np = side ? rightnp : leftnp;
+		for (i = 1; i < *np; i += 2) {
+			if (p[i].token.operatr != POWER || !get_operands(p, *np, i, &start, &end)
+			    || !found_var(&p[i+1], end - (i + 1), v))
+				continue;
+			p[start+1] = p[i];
+			p[start].level = p[start+2].level = p[i].level;
+			p[start].kind = VARIABLE;
+			p[start].token.variable = V_SUBST;
+			p[start+2].kind = CONSTANT;
+			p[start+2].token.constant = ratios[n++];
+			blt(&p[start+3], &p[end], (*np - end) * sizeof(token_type));
+			*np -= end - (start + 3);
+			i = start + 1;
+		}
+	}
+	f_to_fraction(unit, &d1, &d2);
+	*kernelnp = 0;
+	put_expression(kernel, kernelnp, base.p, base.n, 2);
+	put_operator(kernel, kernelnp, POWER, 1);
+	put_expression(kernel, kernelnp, exponent.p, exponent.n, 3);
+	put_operator(kernel, kernelnp, TIMES, 2);
+	put_constant(kernel, kernelnp, d1, 2);
+	put_operator(kernel, kernelnp, DIVIDE, 2);
+	put_constant(kernel, kernelnp, d2, 2);
+	return true;
+}
+
+/*
+ * Solve a*u^f(x) = b*w^g(x) by taking the logarithm of both sides: f(x)*ln(u) - g(x)*ln(w) = ln(b/a).
+ *
+ * Return true if the equation has this form, it is replaced then.
+ */
+static int
+take_logarithms (long v, token_type *leftp, int *leftnp, token_type *rightp, int *rightnp)
+{
+	part_type	terms[MAX_PARTS], factors[MAX_PARTS], *fp;
+	int		i, j, n, loc, inverse, found = false;
+
+	make_difference(leftp, leftnp, rightp, *rightnp, true);
+	if (split_parts(leftp, 0, *leftnp, PLUS, MINUS, terms) != 2)
+		return false;
+	n_tlhs = n_trhs = 0;
+	put_constant(tlhs, &n_tlhs, 0.0, 1);
+	put_constant(trhs, &n_trhs, (terms[1].op == PLUS) ? -1.0 : 1.0, 2);
+	for (i = 0; i < 2; i++) {
+		n = split_parts(leftp, terms[i].start, terms[i].end, TIMES, DIVIDE, factors);
+		if (n == 0)
+			return false;
+		for (j = 0; j < n; j++) {
+			fp = &factors[j];
+			inverse = (i == 1) != (fp->op == DIVIDE);
+			if (!found_var(&leftp[fp->start], fp->end - fp->start, v)) {
+				put_operator(trhs, &n_trhs, inverse ? TIMES : DIVIDE, 2);
+				put_expression(trhs, &n_trhs, &leftp[fp->start], fp->end - fp->start, 4);
+				continue;
+			}
+			loc = outer_operator(leftp, fp->start, fp->end);
+			if (loc == 0 || leftp[loc].token.operatr != POWER || found_var(&leftp[fp->start], loc - fp->start, v))
+				return false;
+			put_operator(tlhs, &n_tlhs, inverse ? MINUS : PLUS, 1);
+			put_expression(tlhs, &n_tlhs, &leftp[loc+1], fp->end - (loc + 1), 4);
+			if (loc != fp->start + 1 || leftp[fp->start].kind != VARIABLE || leftp[fp->start].token.variable != V_E) {
+				put_operator(tlhs, &n_tlhs, TIMES, 2);
+				put_expression(tlhs, &n_tlhs, &leftp[fp->start], loc - fp->start, 4);
+				put_operator(tlhs, &n_tlhs, LOGARITHM, 3);
+				put_constant(tlhs, &n_tlhs, 1.0, 3);
+			}
+			found = true;
+		}
+	}
+	if (!found)
+		return false;
+	put_operator(trhs, &n_trhs, LOGARITHM, 1);
+	put_constant(trhs, &n_trhs, 1.0, 1);
+	blt(leftp, tlhs, n_tlhs * sizeof(token_type));
+	*leftnp = n_tlhs;
+	blt(rightp, trhs, n_trhs * sizeof(token_type));
+	*rightnp = n_trhs;
+	return true;
+}
+
+/*
+ * Solve a*ln(f(x)) + b*ln(g(x)) = c, where b is a multiple of a, by raising e to the power of both sides:
+ * f(x)*g(x)^(b/a) = e^(c/a).
+ *
+ * Return true if the equation has this form, it is replaced then.
+ */
+static int
+combine_logarithms (long v, token_type *leftp, int *leftnp, token_type *rightp, int *rightnp)
+{
+	part_type	terms[MAX_PARTS], factors[MAX_PARTS], *fp;
+	short_type	first, coefficient;
+	double		ratios[MAX_PARTS], unit;
+	int		logs[MAX_PARTS];		/* the location of the logarithm in each term, or 0 */
+	int		i, j, n, n_factors, n_logs = 0;
+
+	make_difference(leftp, leftnp, rightp, *rightnp, false);
+	n = split_parts(leftp, 0, *leftnp, PLUS, MINUS, terms);
+	for (i = 0; i < n; i++) {
+		logs[i] = 0;
+		if (!found_var(&leftp[terms[i].start], terms[i].end - terms[i].start, v))
+			continue;
+		n_factors = split_parts(leftp, terms[i].start, terms[i].end, TIMES, DIVIDE, factors);
+		n_tlhs = 0;
+		put_constant(tlhs, &n_tlhs, 1.0, 1);
+		for (j = 0; j < n_factors; j++) {
+			fp = &factors[j];
+			if (found_var(&leftp[fp->start], fp->end - fp->start, v)) {
+				if (logs[i] || fp->op == DIVIDE)
+					return false;
+				logs[i] = outer_operator(leftp, fp->start, fp->end);
+				if (logs[i] == 0 || leftp[logs[i]].token.operatr != LOGARITHM)
+					return false;
+			} else {
+				put_operator(tlhs, &n_tlhs, fp->op, 1);
+				put_expression(tlhs, &n_tlhs, &leftp[fp->start], fp->end - fp->start, 3);
+			}
+		}
+		if (!logs[i] || !set_aside(&coefficient, tlhs, n_tlhs))
+			return false;
+		if (n_logs == 0)
+			first = coefficient;
+		if (!get_ratio(coefficient.p, coefficient.n, first.p, first.n, &ratios[n_logs]))
+			return false;
+		if (terms[i].op == MINUS)
+			ratios[n_logs] = -ratios[n_logs];
+		n_logs++;
+	}
+	if (n_logs < 2 || !make_integers(ratios, n_logs, &unit))
+		return false;
+	n_tlhs = n_trhs = 0;
+	put_constant(tlhs, &n_tlhs, 1.0, 1);
+	put_variable(trhs, &n_trhs, V_E, 1);
+	put_operator(trhs, &n_trhs, POWER, 1);
+	put_constant(trhs, &n_trhs, 0.0, 3);
+	n_logs = 0;
+	for (i = 0; i < n; i++) {
+		if (logs[i]) {
+			for (j = logs[i] - 1; j > 0 && leftp[j-1].level > leftp[logs[i]].level; j--)
+				;
+			put_operator(tlhs, &n_tlhs, TIMES, 1);
+			put_expression(tlhs, &n_tlhs, &leftp[j], logs[i] - j, 4);
+			put_operator(tlhs, &n_tlhs, POWER, 2);
+			put_constant(tlhs, &n_tlhs, ratios[n_logs++], 2);
+		} else {
+			put_operator(trhs, &n_trhs, (terms[i].op == PLUS) ? MINUS : PLUS, 3);
+			put_expression(trhs, &n_trhs, &leftp[terms[i].start], terms[i].end - terms[i].start, 5);
+		}
+	}
+	put_operator(trhs, &n_trhs, DIVIDE, 2);
+	put_expression(trhs, &n_trhs, first.p, first.n, 4);
+	put_operator(trhs, &n_trhs, DIVIDE, 2);
+	put_constant(trhs, &n_trhs, unit, 2);
+	blt(leftp, tlhs, n_tlhs * sizeof(token_type));
+	*leftnp = n_tlhs;
+	blt(rightp, trhs, n_trhs * sizeof(token_type));
+	*rightnp = n_trhs;
+	return true;
+}
+
+/*
+ * Try to solve an equation for variable "v" in one of the ways above, which transform it.
+ * "method" is from 1 to SOLVE_METHODS. For the return value see solve_sub(), 0 if this way is not possible.
+ */
+static int
+solve_by_method (int method, long v, token_type *leftp, int *leftnp, token_type *rightp, int *rightnp)
+{
+	token_type	kernel[KERNEL_SIZE], want;
+	int		n_kernel, rv;
+
+	want.level = 1;
+	want.kind = VARIABLE;
+	want.token.variable = V_SUBST;
+	switch (method) {
+	case 1:
+		if (!substitute_powers(v, leftp, leftnp, rightp, rightnp, kernel, &n_kernel))
+			return false;
+		debug_string(1, _("Substituting the powers:"));
+		rv = solve_recurse(&want, 1, leftp, leftnp, rightp, rightnp);
+		if (rv <= 0)
+			return rv;
+		blt(leftp, kernel, n_kernel * sizeof(token_type));
+		*leftnp = n_kernel;
+		break;
+	case 2:
+		if (!take_logarithms(v, leftp, leftnp, rightp, rightnp))
+			return false;
+		break;
+	case 3:
+		if (!combine_logarithms(v, leftp, leftnp, rightp, rightnp))
+			return false;
+		break;
+	default:
+		return false;
+	}
+	want.token.variable = v;
+	return solve_sub(&want, 1, leftp, leftnp, rightp, rightnp);
 }
 
 /*

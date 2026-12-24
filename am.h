@@ -91,6 +91,7 @@ typedef union {
 #define	IMAGINARY	3L	/* the imaginary constant "i" or "i#" */
 #define	SIGN		4L	/* for two-valued "sign" variables, numeric variables should be before this */
 #define	MATCH_ANY	5L	/* match any variable (wild-card variable) */
+#define	V_SUBST		6L	/* stands for an expression while solving, see solve_by_substitution() */
 #define	V_INTEGER_PREFIX	"integer"	/* prefix for the integer variable type */
 	int	operatr;	/* internal storage for Mathomatic operators */
 /* Valid operators follow (in precedence order), 0 is reserved for no operator: */

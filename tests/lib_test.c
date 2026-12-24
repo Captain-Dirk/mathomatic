@@ -260,10 +260,10 @@ is_near(double a, double b, double tolerance)
 /*
  * Check a relation "Y=..." numerically with positive and negative values, wherever its right side is real:
  * the solution for Y, one of the roots for each other variable, and all derivatives must be right.
- * Variables without a formula are left out.
+ * Variables without a formula are left out. The values of the others are up to "limit".
  */
 static void
-expect_values(const char *relation)
+expect_values(const char *relation, double limit)
 {
 	matho_error		error;
 	matho_relation		*r = matho_relation_new(relation, NULL, &error);
@@ -282,7 +282,7 @@ expect_values(const char *relation)
 	for (k = 0; ok && k < 400; k++) {
 		for (j = 1; j < n; j++) {
 			seed = (seed * 1103515245UL + 12345UL) & 0x7fffffffUL;
-			x[j] = (double) ((seed >> 8) % 4000 + 1) / 800.0;
+			x[j] = (double) ((seed >> 8) % 4000 + 1) * limit / 4000.0;
 			if ((k & 1) && ((seed >> 24) & 1))
 				x[j] = -x[j];
 		}
@@ -365,6 +365,10 @@ main(void)
 		"Y=A^2.5+2+S", "Y=S-A^2.5", "Y=2-A^2.5*S", "Y=S/(1-A^3.5)", "Y=-A^2.5", "Y=S*(-A)^2.5", "Y=(S-A)^1.75*(2-S)",
 		"Y=(1-A)^(5/6)-S", "Y=A^1.5*(S-1)", "Y=(B/A+B+A)*(A^3*(-A)^(2/3)+C)",
 		"Y=(A^(1/3))^(1/3)", "Y=(A-B)^.5/(B-A)^(1/3)", "Y=B*(A-3)^(-1/5)", NULL
+	};
+	static const char	*const exponentials[] = {
+		"Y=A*exp(X)+B*exp(-X)", "Y=exp(2*X)+A*exp(X)", "Y=2^X+4^X-B", "Y=exp(X-A)/(1+exp(X))", "Y=1/(1+exp(-A*X))",
+		"Y=ln(X)+ln(X+A)", "Y=ln(1+exp(X))-A", "Y=exp(exp(X))+exp(-exp(X))", NULL
 	};
 #ifndef	_WIN32
 	static const struct itimerval	every_millisecond = { { 0, 1000 }, { 0, 1000 } }, never = { { 0, 0 }, { 0, 0 } };
@@ -475,8 +479,18 @@ main(void)
 
 	/* the sign of a root is easily lost if factors are negative */
 	for (i = 0; signs[i]; i++)
-		expect_values(signs[i]);
+		expect_values(signs[i], 5.0);
 	expect("Y=A^2.5+S", "A", "(Y - S)^(2/5)");
+
+	/* the variable is in several exponents or logarithms */
+	expect("A*exp(K*X)=B*exp(L*X)", "X", "ln(B/A)/(K - L)");
+	expect("Y=(exp(X)-exp(-X))/2", "X", "ln(Y + ((Y^2 + 1)^(1/2)))");
+	expect("Y=exp(2*X)+exp(X)", "X", "ln((((1 + (4*Y))^(1/2)) - 1)/2)");
+	expect("2^X=3^(X-1)", "X", "ln(1/3)/(ln(2) - ln(3))");
+	expect_status("Y=X*exp(X)", "X", MATHO_UNSOLVED);
+	expect_status("Y=exp(X)+X", "X", MATHO_UNSOLVED);
+	for (i = 0; exponentials[i]; i++)
+		expect_values(exponentials[i], 1.9);
 
 	/* what is displayed, coded or calculated is what was checked, not something simplified further */
 	x[0] = 0.0;

@@ -505,6 +505,9 @@ list_var (
 	case MATCH_ANY:
 		cp = "all";
 		break;
+	case V_SUBST:
+		cp = "_t";
+		break;
 	default:
 		cp = var_name(v);
 		from_memory = true;

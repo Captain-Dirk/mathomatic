@@ -604,3 +604,8 @@ CHANGES MADE TO MATHOMATIC 18.0.0 SINCE THEN:
 
            Fewer roots are marked as conditional that are valid everywhere:
            a rounding error that is not known was taken for a difference.
+
+           Equations with the variable in several exponents or logarithms are
+           solved if they are quadratic in some power, or can be combined,
+           like y = e^(2*x)+e^x, a*e^(k*x) = b*e^(l*x), y = (e^x-e^-x)/2,
+           or y = ln(x)+ln(x+a).
