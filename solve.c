@@ -1674,6 +1674,8 @@ eval_operator (approx_type a, int op, approx_type b)
 		break;
 	}
 	r.error += 4.0 * DBL_EPSILON * fabs(r.value) + DBL_MIN;	/* DBL_MIN is for underflow */
+	if (isnan(r.error))
+		r.error = INFINITY;		/* 0 times infinity: nothing is known about it */
 	if ((isinf(r.value) || (r.value == 0.0 && op >= TIMES && op <= POWER && op != MODULUS && op != IDIVIDE))
 	    && isfinite(a.value) && isfinite(b.value) && a.value != 0.0 && (op == POWER || b.value != 0.0))
 		out_of_range = true;

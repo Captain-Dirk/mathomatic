@@ -592,3 +592,8 @@ CHANGES MADE TO MATHOMATIC 17.0.1 TO BRING IT UP TO VERSION 18.0.0:
            position.
 
 Mathomatic version 18.0.0.
+
+CHANGES MADE TO MATHOMATIC 18.0.0 SINCE THEN:
+
+12/24/26 - Fewer roots are marked as conditional that are valid everywhere:
+           a rounding error that is not known was taken for a difference.
