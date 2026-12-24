@@ -270,6 +270,59 @@ sub_ufactor (token_type *equation, int *np, int ii)
 	return modified;
 }
 
+/*
+ * Return true if the operand at index "loc" is a factor or divisor of the product
+ * from "b1" to "e1", which may contain other products in parentheses.
+ */
+static int
+is_factor (token_type *equation, int b1, int loc, int e1)
+{
+	int	i, level;
+
+	level = equation[loc].level;
+	for (i = loc + 1; i < e1; i += 2) {
+		if (equation[i].level <= level) {
+			if (equation[i].token.operatr != TIMES && equation[i].token.operatr != DIVIDE)
+				return false;
+			level = equation[i].level;
+		}
+	}
+	level = equation[loc].level;
+	for (i = loc - 1; i > b1; i -= 2) {
+		if (equation[i].level <= level) {
+			if (equation[i].token.operatr != TIMES && equation[i].token.operatr != DIVIDE)
+				return false;
+			level = equation[i].level;
+		}
+	}
+	return true;
+}
+
+/*
+ * Prepare the product from "b1" to "e1" for raising each factor to a power.
+ * Two negative numbers in it are made positive, because (-1*-1*x)^.5 is x^.5, but (-1)^.5*(-1)^.5*x^.5 is not.
+ *
+ * Return true if one negative number remains.
+ */
+static int
+cancel_signs (token_type *equation, int b1, int e1)
+{
+	int	i, last = -1;
+
+	for (i = b1; i < e1; i += 2) {
+		if (equation[i].kind != CONSTANT || !(equation[i].token.constant < 0.0) || !is_factor(equation, b1, i, e1))
+			continue;
+		if (last < 0) {
+			last = i;
+		} else {
+			equation[i].token.constant = -equation[i].token.constant;
+			equation[last].token.constant = -equation[last].token.constant;
+			last = -1;
+		}
+	}
+	return (last >= 0);
+}
+
 static int
 unf_sub (token_type *equation, int *np, int b1, int loc, int e1, int level, int ii)
 {
@@ -367,6 +420,7 @@ u_again:
 				default:
 					goto do_pplus;
 				}
+				cancel_signs(equation, b1, loc);
 				b2 = b1;
 				len = 0;
 u1_again:
@@ -375,11 +429,22 @@ u1_again:
 				}
 				blt(&scratch[len], &equation[b2], (i - b2) * sizeof(token_type));
 				len += (i - b2);
+				if (i - b2 == 1 && equation[b2].kind == CONSTANT && equation[b2].token.constant < 0.0
+				    && e1 - loc == 2 && equation[loc+1].kind == CONSTANT
+				    && fmod(equation[loc+1].token.constant, 1.0) == 0.0) {
+/* Raise a negative number to an integer power now, so that its sign is known when expanding the next power. */
+					d1 = pow(equation[b2].token.constant, equation[loc+1].token.constant);
+					if (isfinite(d1) && d1 != 0.0) {
+						scratch[len-1].token.constant = d1;
+						goto u1_next;
+					}
+				}
 				blt(&scratch[len], &equation[loc], (e1 - loc) * sizeof(token_type));
 				j = len;
 				len += (e1 - loc);
 				for (; j < len; j++)
 					scratch[j].level++;
+u1_next:
 				if (i < loc) {
 					scratch[len] = equation[i];
 					scratch[len].level--;

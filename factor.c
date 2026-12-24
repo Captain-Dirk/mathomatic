@@ -747,6 +747,27 @@ f_again:
 	return modified;
 }
 
+/*
+ * Return true if a factor is raised to the power of an integer.
+ * "op_loc" is the location of the power operator, or "end" if there is none.
+ */
+static int
+is_integer_power (token_type *equation, int op_loc, int end, int *oddp)
+{
+	double	d = 1.0;
+
+	if (op_loc < end) {
+		if (end - op_loc != 2 || equation[op_loc+1].kind != CONSTANT)
+			return false;
+		d = equation[op_loc+1].token.constant;
+	}
+	if (fmod(d, 1.0) != 0.0)
+		return false;
+	if (oddp)
+		*oddp = (fmod(d, 2.0) != 0.0);
+	return true;
+}
+
 static int
 ftimes_sub (token_type *equation, int *np, int loc, int i1, int n1, int i2, int n2, int level)
 {
@@ -754,7 +775,7 @@ ftimes_sub (token_type *equation, int *np, int loc, int i1, int n1, int i2, int 
 	int	op1, op2;
 	int	i, j, k;
 	int	len, rlen1, len2;
-	int	diff_sign;
+	int	diff_sign, odd;
 	int	both_divide;
 
 	e1 = i1 + n1;
@@ -818,6 +839,40 @@ common_base:
 	if (diff_sign) {
 		if (j - i2 == 1 && equation[i2].kind == CONSTANT)
 			return false;
+		if (!(i - i1 == 1 && equation[i1].kind == CONSTANT)
+		    && is_integer_power(equation, i, e1, &odd) && !is_integer_power(equation, j, e2, NULL)) {
+/*
+ * This is something like u*((-1*u)^.5).  Factoring out (-1)^.5 would be wrong where the root is real,
+ * so make it -1*(-1*u)*((-1*u)^.5), the equal bases will be combined next time.
+ */
+			len = j - i2;
+			blt(scratch, &equation[i2], len * sizeof(token_type));
+			k = level + 1 - min_level(scratch, len);
+			for (len2 = 0; len2 < len; len2++)
+				scratch[len2].level += k;
+			len2 = len - (i - i1);		/* change in length of the base */
+			k = odd ? 2 : 0;
+			if (*np + len2 + k > n_tokens) {
+				error_huge();
+			}
+			if (len2 < 0)			/* don't overwrite the exponent */
+				blt(&equation[i+len2], &equation[i], (e1 - i) * sizeof(token_type));
+			blt(&equation[e1+len2+k], &equation[e1], (*np - e1) * sizeof(token_type));
+			if (len2 > 0)
+				blt(&equation[i+len2], &equation[i], (e1 - i) * sizeof(token_type));
+			blt(&equation[i1], scratch, len * sizeof(token_type));
+			*np += len2 + k;
+			if (odd) {
+				e1 += len2;
+				equation[e1].level = level - 1;
+				equation[e1].kind = OPERATOR;
+				equation[e1].token.operatr = TIMES;
+				equation[e1+1].level = level - 1;
+				equation[e1+1].kind = CONSTANT;
+				equation[e1+1].token.constant = -1.0;
+			}
+			return true;
+		}
 		len2 = 2 + e2 - j;
 		if (*np + len2 + len > n_tokens) {
 			error_huge();
