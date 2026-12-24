@@ -1348,6 +1348,30 @@ list_code (
 							}
 							break;
 						}
+						case ARCSINH: {
+/* Java doesn't have it. This form is exact for small and for large negative numbers, too. */
+							char	*u_string, *composed;
+							size_t	size;
+
+							if (language != JAVA) {
+								APPEND(language == C ? "asinh" : "math.asinh");
+								break;
+							}
+							u_string = code_span_string(&equation[i], i2 - i, language, int_flag);
+							if (u_string) {
+								size = 4 * strlen(u_string) + 128;
+								composed = code_alloc(size);
+								if (composed) {
+									snprintf(composed, size, "(Math.signum(%s)*Math.log1p(Math.abs(%s)*(1.0 + "
+									    "Math.abs(%s)/(1.0 + Math.hypot(1.0, %s)))))", u_string, u_string, u_string, u_string);
+									APPEND(composed);
+									free(composed);
+									compose_end = i2 + 2;
+								}
+								free(u_string);
+							}
+							break;
+						}
 						case NORMINV:
 							APPEND(language == PYTHON ? "statistics.NormalDist().inv_cdf" : "norminv");
 							break;

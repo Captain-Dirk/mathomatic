@@ -195,6 +195,11 @@ test_normal_distribution(void)
 	x[1] = 0.5;
 	expect_value("Y=erf(X)", "Y", x, 0.5204998778130465);
 	expect_value("Y=normpdf(2*X)", "Y", x, 0.24197072451914337);
+	x[1] = -1.0e9;
+	expect_value("Y=asinh(X)", "Y", x, -21.416413017506354);
+	expect_value("Y=ln(-X)+asinh(X)", "Y", x, -0.6931471805599453);
+	x[0] = -1.0e9;
+	expect_value("Y=sinh(X)", "X", x, -21.416413017506354);
 	x[1] = 5.0;
 	expect_value("Y=erfc(X)", "Y", x, 1.5374597944280349e-12);
 
@@ -369,7 +374,7 @@ main(void)
 	static const char	*const exponentials[] = {
 		"Y=A*exp(X)+B*exp(-X)", "Y=exp(2*X)+A*exp(X)", "Y=2^X+4^X-B", "Y=exp(X-A)/(1+exp(X))", "Y=1/(1+exp(-A*X))",
 		"Y=ln(X)+ln(X+A)", "Y=ln(1+exp(X))-A", "Y=exp(exp(X))+exp(-exp(X))",
-		"Y=sinh(X)+A", "Y=A*cosh(X)", "Y=tanh(A*X)", "Y=asinh(X/A)", "Y=acosh(X)", "Y=atanh(X/2)", NULL
+		"Y=sinh(X)+A", "Y=A*cosh(X)", "Y=tanh(A*X)", "Y=asinh(X/A)", "Y=A*sinh(X)-B", "Y=asinh(X)+ln(X)", "Y=acosh(X)", "Y=atanh(X/2)", NULL
 	};
 	static const char	*const angles[] = {		/* with values within one period */
 		"Y=sin(X)", "Y=A*cos(X)+B", "Y=A*tan(X/2)", "Y=asin(X*.6)", "Y=A*acos(X/2)", "Y=atan(X/A)",
@@ -500,7 +505,19 @@ main(void)
 
 	/* the variable is in several exponents or logarithms */
 	expect("A*exp(K*X)=B*exp(L*X)", "X", "ln(B/A)/(K - L)");
-	expect("Y=(exp(X)-exp(-X))/2", "X", "ln(Y + ((Y^2 + 1)^(1/2)))");
+	expect("Y=(exp(X)-exp(-X))/2", "X", "asinh(Y)");
+	expect("Y=A*sinh(X)+B", "X", "asinh((Y - B)/A)");		/* for any sign of A */
+	expect("Y=sinh(2*X+A)-B", "X", "(asinh(B + Y) - A)/2");
+	expect("Y=B*sinh(X-A)", "X", "asinh(Y/B) + A");
+	expect("Y=2^X-2^-X", "X", "asinh(Y/2)/ln(2)");
+	expect("Y=ln(e)*X", "Y", "X");
+	expect("Y=asinh(X)", "X", "(e^Y - (1/e^Y))/2");
+	expect("Y=sinh(asinh(X))+asinh(sinh(2*X))", "Y", "3*X");
+	expect("Y=asinh(A-B)+asinh(B-A)", "Y", "0");
+	expect("Y=asinh(X)+ln(X)", "X", "e^Y/(((2*e^Y) + 1)^(1/2))");	/* combined as logarithms */
+	expect("asinh(X)=ln(X+A)", "X", "(A^2 - 1)^(1/2) ?; -1*((A^2 - 1)^(1/2)) ?");
+	expect_code("Y=sinh(X)", "X", MATHO_C, "asinh(Y)");
+	expect_derivative("Y=asinh(2*X)", "X", "2/((1 + (4*X^2))^(1/2))");
 	expect("Y=exp(2*X)+exp(X)", "X", "ln((((1 + (4*Y))^(1/2)) - 1)/2)");
 	expect("2^X=3^(X-1)", "X", "ln(1/3)/(ln(2) - ln(3))");
 	expect_status("Y=X*exp(X)", "X", MATHO_UNSOLVED);

@@ -186,6 +186,8 @@ function_value (int op, double d)
 		return normal_below(d);
 	case NORMINV:
 		return normal_inverse(d);
+	case ARCSINH:
+		return asinh(d);
 	case SINE:
 		return sin(d);
 	case COSINE:
@@ -639,6 +641,60 @@ has_sum (token_type *p, int n)
 }
 
 /*
+ * If the expression is the hyperbolic sine of something, like (e^x-1/e^x)/2, put what it is of into scratch[].
+ *
+ * Return its length, otherwise 0.
+ */
+static int
+argument_of_sinh (token_type *p, int len)
+{
+	part_type	factors[MAX_PARTS], terms[MAX_PARTS], parts[MAX_PARTS], *fp, exponents[2];
+	double		d = 1.0;
+	int		signs[2];
+	int		i, j, loc, n, sum = -1, diff_sign;
+
+	n = split_parts(p, 0, len, TIMES, DIVIDE, factors);
+	for (i = 0; i < n; i++) {
+		fp = &factors[i];
+		if (fp->end == fp->start + 1 && p[fp->start].kind == CONSTANT) {
+			d = (fp->op == DIVIDE) ? d / p[fp->start].token.constant : d * p[fp->start].token.constant;
+		} else if (sum >= 0 || fp->op == DIVIDE) {
+			return 0;
+		} else {
+			sum = i;
+		}
+	}
+	if (fabs(d) != 0.5 || sum < 0 || split_parts(p, factors[sum].start, factors[sum].end, PLUS, MINUS, terms) != 2
+	    || terms[0].op == terms[1].op)
+		return 0;
+	for (i = 0; i < 2; i++) {		/* each term has to be e^x or 1/e^x */
+		signs[i] = 0;
+		for (j = split_parts(p, terms[i].start, terms[i].end, TIMES, DIVIDE, parts) - 1; j >= 0; j--) {
+			fp = &parts[j];
+			if (fp->end == fp->start + 1 && p[fp->start].kind == CONSTANT && p[fp->start].token.constant == 1.0)
+				continue;
+			loc = outer_operator(p, fp->start, fp->end);
+			if (signs[i] || loc != fp->start + 1 || p[loc].token.operatr != POWER
+			    || p[fp->start].kind != VARIABLE || p[fp->start].token.variable != V_E)
+				return 0;
+			signs[i] = (fp->op == DIVIDE) ? -1 : 1;
+			exponents[i].start = loc + 1;
+			exponents[i].end = fp->end;
+		}
+		if (signs[i] == 0)
+			return 0;
+	}
+	if (!se_compare(&p[exponents[0].start], exponents[0].end - exponents[0].start,
+	    &p[exponents[1].start], exponents[1].end - exponents[1].start, &diff_sign)
+	    || (signs[0] == signs[1]) != (diff_sign != 0))
+		return 0;
+	n = 0;
+	put_expression(scratch, &n, &p[exponents[0].start], exponents[0].end - exponents[0].start, 2);
+	put_operation(scratch, &n, TIMES, ((terms[0].op == MINUS) != (d < 0.0)) ? -signs[0] : signs[0], 1);
+	return n;
+}
+
+/*
  * Simplify trigonometric functions, and those of the normal distribution.
  *
  * Return true if expression was modified.
@@ -652,12 +708,14 @@ simp_function (token_type *equation, int *np)
 
 	for (i = 1; i < *np; i += 2) {
 		op = equation[i].token.operatr;
-		if (!inverse_function(op))
+		if (!IS_FUNCTION(op) || op == LOGARITHM)
 			continue;
 		if (!get_operands(equation, *np, i, &start, &end))
 			continue;		/* something like x sin cos without parentheses */
 		n = 0;
-		if (!IS_TRIG(op)) {		/* norminv(normcdf(x)) = normcdf(norminv(x)) = x */
+		if (op == ARCSINH) {
+			n = argument_of_sinh(&equation[start], i - start);
+		} else if (!IS_TRIG(op)) {	/* norminv(normcdf(x)) = normcdf(norminv(x)) = x */
 			j = outer_operator(equation, start, i);
 			if (j == i - 2 && equation[j].token.operatr == inverse_function(op))
 				put_expression(scratch, &n, &equation[start], j - start, 1);
@@ -735,7 +793,25 @@ simp_function (token_type *equation, int *np)
 }
 
 /*
- * Simplify ln(e^x) and e^ln(x) to x, and e^(k*ln(x)) to x^k.
+ * Return true if the function at "loc" is all of the expression, or all other factors of it are constants.
+ */
+static int
+constant_factors (token_type *p, int n, int loc)
+{
+	part_type	factors[MAX_PARTS];
+	int		i;
+
+	for (i = split_parts(p, 0, n, TIMES, DIVIDE, factors) - 1; i >= 0; i--) {
+		if (loc > factors[i].start && loc < factors[i].end)
+			continue;
+		if (factors[i].end != factors[i].start + 1 || p[factors[i].start].kind != CONSTANT)
+			return false;
+	}
+	return true;
+}
+
+/*
+ * Simplify ln(e) to 1, ln(e^x) and e^ln(x) to x, and e^(k*ln(x)) to x^k. With a constant k, e^(k*asinh(x)) becomes (x+(x^2+1)^.5)^k.
  *
  * Return true if expression was modified.
  */
@@ -751,8 +827,16 @@ simp_log (token_type *equation, int *np)
 /* The operand is e^x if it starts with e, followed by a power operator on the same, lowest level. */
 			for (start = i - 1; start > 0 && equation[start-1].level > level; start--)
 				;
-			if (i - start < 3 || equation[start].kind != VARIABLE || equation[start].token.variable != V_E
-			    || equation[start+1].token.operatr != POWER || equation[start+1].level != level + 1)
+			if (equation[start].kind != VARIABLE || equation[start].token.variable != V_E)
+				continue;
+			if (i - start == 1) {		/* ln(e) = 1 */
+				equation[start] = equation[i+1];
+				equation[start].token.constant = 1.0;
+				blt(&equation[i], &equation[i+2], (*np - (i + 2)) * sizeof(token_type));
+				*np -= 2;
+				return true;
+			}
+			if (equation[start+1].token.operatr != POWER || equation[start+1].level != level + 1)
 				continue;
 			for (j = start + 3; j < i && equation[j].level > level + 1; j += 2)
 				;
@@ -772,8 +856,10 @@ simp_log (token_type *equation, int *np)
 			if (end < *np && equation[end].level == level)
 				continue;	/* something like e^x^y */
 /* Find a logarithm in the exponent that is not part of anything but a product: */
+			start = i + 1;
 			for (j = i + 2; j < end; j += 2) {
-				if (equation[j].token.operatr != LOGARITHM)
+				if (equation[j].token.operatr != LOGARITHM
+				    && (equation[j].token.operatr != ARCSINH || !constant_factors(&equation[i+1], end - (i + 1), j - (i + 1))))
 					continue;
 				if (equation[j].level == level + 1) {
 					start = i + 1;
@@ -797,20 +883,24 @@ simp_log (token_type *equation, int *np)
 			if (j >= end)
 				continue;
 /* The logarithm is from start to j + 1. Its operand replaces e, and 1 replaces the logarithm. */
-			if (*np + j - start > n_tokens)
+			if (*np + 2 * (j - start) + 6 > n_tokens)
 				error_huge();
-			blt(scratch, &equation[start], (j - start) * sizeof(token_type));
+			k = 0;
+			put_expression(scratch, &k, &equation[start], j - start, level + 2);
+			if (equation[j].token.operatr == ARCSINH) {
+				put_operator(scratch, &k, PLUS, level + 1);
+				put_expression(scratch, &k, &equation[start], j - start, level + 5);
+				put_operation(scratch, &k, POWER, 2.0, level + 4);
+				put_operation(scratch, &k, PLUS, 1.0, level + 3);
+				put_operation(scratch, &k, POWER, 0.5, level + 2);
+			}
 			equation[start] = one_token;
 			equation[start].level = level + 1;
-			k = j - start;		/* length of the operand */
 			blt(&equation[start+1], &equation[j+2], (*np - (j + 2)) * sizeof(token_type));
 			*np -= j + 1 - start;
 			blt(&equation[i-1+k], &equation[i], (*np - i) * sizeof(token_type));
 			*np += k - 1;
-			blt(&equation[i-1], scratch, k * sizeof(token_type));
-			for (j = i - 1; j < i - 1 + k; j++) {
-				equation[j].level += 2;		/* certainly deeper than the power operator */
-			}
+			blt(&equation[i-1], scratch, k * sizeof(token_type));	/* deeper than the power operator */
 			return true;
 		}
 	}
@@ -2107,9 +2197,10 @@ calc (
 		*k1p = log(*k1p);
 		break;
 	case NORMCDF:
+	case ARCSINH:
 		if (*k1p != 0.0 && !approximate_roots)
 			return false;
-		*k1p = normal_below(*k1p);
+		*k1p = function_value(op2, *k1p);
 		break;
 	case NORMINV:
 		if (!(*k1p > 0.0 && *k1p < 1.0) || (*k1p != 0.5 && !approximate_roots))

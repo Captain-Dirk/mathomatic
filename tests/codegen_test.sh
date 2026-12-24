@@ -108,6 +108,16 @@ check "integration of sin() is refused" 'Integration failed' \
 	"`line 'y = sin(x)' 'integrate x' 2>&1`"
 check "trigonometric functions in C" '(sin(x) + atan(a*x))' \
 	"`run 'y = sin(x)+atan(a*x)' 'code c'`"
+check "asinh() in C" 'y = asinh(a*x);' \
+	"`run 'y = asinh(a*x)' 'code c'`"
+check "asinh() in Python" 'math.asinh(a*x)' \
+	"`run 'y = asinh(a*x)' 'code python'`"
+check "asinh() in Java" '(Math.signum(x)*Math.log1p(Math.abs(x)*(1.0 + Math.abs(x)/(1.0 + Math.hypot(1.0, x)))))' \
+	"`run 'y = asinh(x)' 'code java'`"
+check "asinh() of a large negative number" 'y = -21.41641301750' \
+	"`line 'y = asinh(x)' 'calculate' '-1e9'`"
+check "solve for a variable in sinh()" 'x = asinh(y/a)' \
+	"`line 'y = a*sinh(x)' 'solve x' 'list'`"
 check "trigonometric functions in Java" '(Math.cos(x) + Math.asin(a*x))' \
 	"`run 'y = cos(x)+asin(a*x)' 'code java'`"
 check "trigonometric functions in Python" '(math.tan(x) + math.acos(a*x))' \

@@ -1014,6 +1014,103 @@ make_difference (token_type *leftp, int *leftnp, token_type *rightp, int rightn,
 }
 
 /*
+ * Append an expression at "level", with +1 or -1 for the sign variable "sign".
+ */
+static void
+put_branch (token_type *equation, int *np, short_type *p, long sign, double d, int level)
+{
+	int	i = *np;
+
+	put_expression(equation, np, p->p, p->n, level);
+	for (; i < *np; i += 2) {
+		if (equation[i].kind == VARIABLE && equation[i].token.variable == sign) {
+			equation[i].kind = CONSTANT;
+			equation[i].token.constant = d;
+		}
+	}
+}
+
+/*
+ * The equation is kernel = right side, where the kernel is b^x. If the right side has two values y1 and y2 with y1*y2 = -1,
+ * because of a sign variable, the equation comes from a hyperbolic sine: b^x-b^-x = y1+y2 for both of them.
+ * Then make it x = asinh((y1+y2)/2)/ln(b), which is exact for large negative numbers, too, and always real.
+ * With y1*y2 = -e^t, it is x = (asinh((y1+y2)/2/e^(t/2))+t/2)/ln(b).
+ *
+ * Return true if this was done.
+ */
+static int
+use_asinh (short_type *kernel, token_type *leftp, int *leftnp, token_type *rightp, int *rightnp)
+{
+	short_type	right, t;
+	token_type	*p;
+	long		sign = 0;
+	int		i, en, n;
+
+	if (*rightnp > SHORT_SIZE / 2 || !set_aside(&right, rightp, *rightnp))
+		return false;
+	for (i = 0; i < right.n; i += 2) {		/* the one of the quadratic formula is the last one */
+		if (right.p[i].kind == VARIABLE && (right.p[i].token.variable & VAR_MASK) == SIGN)
+			sign = max(sign, right.p[i].token.variable);
+	}
+	if (sign == 0)
+		return false;
+	en = next_espace();
+	p = lhs[en];
+	n = 0;
+	put_constant(p, &n, -1.0, 1);
+	put_operator(p, &n, TIMES, 1);
+	put_branch(p, &n, &right, sign, 1.0, 2);
+	put_operator(p, &n, TIMES, 1);
+	put_branch(p, &n, &right, sign, -1.0, 2);
+	expand_side(p, &n, true);
+	simpa_side(p, &n, true, false);
+	if (n > 1) {			/* what was in the root might have to be multiplied out, like (y-b)^2 */
+		partial_flag = false;
+		do {
+			uf_power(p, &n);
+			uf_repeat(p, &n);
+		} while (uf_tsimp(p, &n));
+		partial_flag = true;
+		simpa_side(p, &n, true, false);
+	}
+	t.n = 0;
+	if (n == 1 && p[0].kind == CONSTANT && p[0].token.constant == 1.0) {
+		put_constant(t.p, &t.n, 0.0, 1);
+	} else if (n > 2 && n <= SHORT_SIZE) {		/* e^t or 1/e^t */
+		i = (p[0].kind == CONSTANT && p[0].token.constant == 1.0 && p[1].token.operatr == DIVIDE) ? 2 : 0;
+		if (p[i].kind == VARIABLE && p[i].token.variable == V_E && outer_operator(p, i, n) == i + 1
+		    && p[i+1].token.operatr == POWER && (i == 0 || p[1].level < p[3].level)) {
+			put_expression(t.p, &t.n, &p[i+2], n - (i + 2), 2);
+			put_operation(t.p, &t.n, TIMES, i ? -1.0 : 1.0, 1);
+		}
+	}
+	n_lhs[en] = 0;
+	if (t.n == 0)
+		return false;
+	*leftnp = 0;				/* the kernel is b, the power operator, and x */
+	i = outer_operator(kernel->p, 0, kernel->n);
+	put_expression(leftp, leftnp, &kernel->p[i+1], kernel->n - (i + 1), 1);
+	*rightnp = 0;
+	put_branch(rightp, rightnp, &right, sign, 1.0, 6);
+	put_operator(rightp, rightnp, PLUS, 5);
+	put_branch(rightp, rightnp, &right, sign, -1.0, 6);
+	put_operation(rightp, rightnp, DIVIDE, 2.0, 4);
+	put_operator(rightp, rightnp, DIVIDE, 4);
+	put_variable(rightp, rightnp, V_E, 5);
+	put_operator(rightp, rightnp, POWER, 5);
+	put_expression(rightp, rightnp, t.p, t.n, 7);
+	put_operation(rightp, rightnp, DIVIDE, 2.0, 6);
+	put_operation(rightp, rightnp, ARCSINH, 1.0, 3);
+	put_operator(rightp, rightnp, PLUS, 2);
+	put_expression(rightp, rightnp, t.p, t.n, 4);
+	put_operation(rightp, rightnp, DIVIDE, 2.0, 3);
+	put_operator(rightp, rightnp, DIVIDE, 1);
+	put_expression(rightp, rightnp, kernel->p, i, 3);
+	put_operation(rightp, rightnp, LOGARITHM, 1.0, 2);
+	return true;
+}
+
+/*
  * If the solve variable is only in exponents, and these are multiples of each other,
  * replace all these powers with powers of V_SUBST. For example, e^(2*x) + e^-x becomes t^2 + t^-1.
  * What V_SUBST stands for is stored in "kernel".
@@ -1138,6 +1235,30 @@ take_logarithms (long v, token_type *leftp, int *leftnp, token_type *rightp, int
 	blt(rightp, trhs, n_trhs * sizeof(token_type));
 	*rightnp = n_trhs;
 	return true;
+}
+
+/*
+ * Replace all asinh(x) that have variable "v" in them with ln(x+(x^2+1)^.5), so that they can be combined with other logarithms.
+ */
+static void
+put_logarithms (long v, token_type *p, int *np)
+{
+	int	i, n, start, end;
+
+	for (i = 1; i < *np; i += 2) {
+		if (p[i].token.operatr != ARCSINH || !get_operands(p, *np, i, &start, &end) || !found_var(&p[start], i - start, v))
+			continue;
+		n = 0;
+		put_expression(scratch, &n, &p[start], i - start, 3);
+		put_operator(scratch, &n, PLUS, 2);
+		put_expression(scratch, &n, &p[start], i - start, 6);
+		put_operation(scratch, &n, POWER, 2.0, 5);
+		put_operation(scratch, &n, PLUS, 1.0, 4);
+		put_operation(scratch, &n, POWER, 0.5, 3);
+		put_operation(scratch, &n, LOGARITHM, 1.0, 1);
+		replace_part(p, np, start, end, n);
+		i = start - 1;		/* there might be another one in the operand */
+	}
 }
 
 /*
@@ -1932,14 +2053,18 @@ solve_by_method (int method, long v, token_type *leftp, int *leftnp, token_type 
 		rv = solve_recurse(&want, 1, leftp, leftnp, rightp, rightnp);
 		if (rv <= 0)
 			return rv;
-		blt(leftp, kernel.p, kernel.n * sizeof(token_type));
-		*leftnp = kernel.n;
+		if (!use_asinh(&kernel, leftp, leftnp, rightp, rightnp)) {
+			blt(leftp, kernel.p, kernel.n * sizeof(token_type));
+			*leftnp = kernel.n;
+		}
 		break;
 	case 3:
 		if (!take_logarithms(v, leftp, leftnp, rightp, rightnp))
 			return false;
 		break;
 	case 4:
+		put_logarithms(v, leftp, leftnp);
+		put_logarithms(v, rightp, rightnp);
 		if (!combine_logarithms(v, leftp, leftnp, rightp, rightnp))
 			return false;
 		break;
@@ -2388,6 +2513,11 @@ g_of_f (
 		if (*side2np + 20 > n_tokens) {
 			error_huge();
 		}
+		if (op == ARCSINH) {
+			make_sinh(side2p, side2np, 0, 0);
+			*side1np = (operandp - 1) - side1p;
+			return true;
+		}
 		for (p2 = side2p; p2 < &side2p[*side2np]; p2++) {
 			p2->level += 4;
 		}
@@ -2827,6 +2957,11 @@ eval_operator (approx_type a, int op, approx_type b)
 		} else if (-a.value <= a.error && a.value - 1.0 <= a.error) {
 			r.value = 0.0;				/* too close to 0 or 1 to know it */
 		}
+		break;
+	case ARCSINH:
+		r.value = asinh(a.value);
+		d = max(fabs(a.value) - a.error, 0.0);
+		r.error = a.error / sqrt(1.0 + d * d);
 		break;
 	case SINE:
 	case COSINE:

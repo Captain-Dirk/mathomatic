@@ -226,6 +226,7 @@ void put_up_arrow(int cnt, char *cp);
 int isvarchar(int ch);
 int paren_increment(int ch);
 int is_mathomatic_operator(int ch);
+void make_sinh(token_type *equation, int *np, int level, int start);
 void binary_parenthesize(token_type *p1, int n, int i);
 void handle_negate(token_type *equation, int *np);
 void give_priority(token_type *equation, int *np);

@@ -109,12 +109,13 @@ typedef union {
 #define	LOGARITHM	10	/* ln(a), stored like a!, with an unused second operand of 1 */
 #define	NORMCDF		11	/* normal distribution: the probability of a value below a, stored like ln(a) */
 #define	NORMINV		12	/* its inverse */
-#define	SINE		13	/* trigonometric functions of an angle in radians, stored like ln(a) */
-#define	COSINE		14
-#define	TANGENT		15
-#define	ARCSINE		16	/* their inverses */
-#define	ARCCOSINE	17
-#define	ARCTANGENT	18
+#define	ARCSINH		13	/* inverse hyperbolic sine, stored like ln(a), sinh() itself is converted to powers of e */
+#define	SINE		14	/* trigonometric functions of an angle in radians, stored like ln(a) */
+#define	COSINE		15
+#define	TANGENT		16
+#define	ARCSINE		17	/* their inverses */
+#define	ARCCOSINE	18
+#define	ARCTANGENT	19
 #define	IS_FUNCTION(op)	((op) >= LOGARITHM)
 #define	IS_TRIG(op)	((op) >= SINE)
 #define	IS_ANGLE(op)	((op) >= SINE && (op) <= TANGENT)	/* a function of an angle */

@@ -70,7 +70,7 @@ typedef struct matho_expression matho_expression;	/* belongs to its relation, ne
  * Known are the operators + - * / ^ (or **), // (truncating division), % (modulus), ! and |x|,
  * the functions sqrt, cbrt, abs, exp, ln, sin, cos, tan, asin, acos, atan, sinh, cosh, tanh, asinh, acosh, atanh,
  * normcdf, norminv, normpdf, erf and erfc, and the constants e and pi.
- * Angles are in radians. The hyperbolic functions are converted to powers of e and logarithms.
+ * Angles are in radians. The hyperbolic functions except asinh() are converted to powers of e and logarithms.
  * normcdf(x) is the probability that a normally distributed number is below x, norminv() the inverse of that,
  * and normpdf() the density. This, erf() and erfc() are converted, for example erf(x) to 2*normcdf(x*2^(1/2))-1.
  *

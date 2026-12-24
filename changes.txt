@@ -587,8 +587,8 @@ CHANGES MADE TO MATHOMATIC 17.0.1 TO BRING IT UP TO VERSION 18.0.0:
            several of them, differentiated, and simplified in basic cases.
            Solutions are only given within one period. New hyperbolic functions
            sinh(x), cosh(x), tanh(x), asinh(x), acosh(x), and atanh(x), which
-           are converted to powers of e and logarithms. rmath still converts
-           all of them to complex exponentials.
+           are converted to powers of e and logarithms, except asinh(x).
+           rmath still converts all of them to complex exponentials.
 
            Symbolic Math Library:
            New interface, see "lib/mathomatic.h" and "lib/mathomatic.3".

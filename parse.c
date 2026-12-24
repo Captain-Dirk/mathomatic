@@ -164,7 +164,6 @@ enum function_list {
 	SINH_FUNCTION,
 	COSH_FUNCTION,
 	TANH_FUNCTION,
-	ASINH_FUNCTION,
 	ACOSH_FUNCTION,
 	ATANH_FUNCTION,
 /* The argument of the following functions is DEEP_LEVELS deep: */
@@ -198,7 +197,7 @@ static const struct {
 	{ "sinh", SINH_FUNCTION },
 	{ "cosh", COSH_FUNCTION },
 	{ "tanh", TANH_FUNCTION },
-	{ "asinh", ASINH_FUNCTION },
+	{ "asinh", ARCSINH },
 	{ "acosh", ACOSH_FUNCTION },
 	{ "atanh", ATANH_FUNCTION }
 };
@@ -287,13 +286,12 @@ make_hyperbolic (token_type *equation, int *np, int level, int function, int sta
 		put_operation(equation, np, TIMES, 2.0, level + 5);
 		put_operation(equation, np, PLUS, 1.0, level + 3);
 		break;
-	case ASINH_FUNCTION:		/* ln(x+(x^2+1)^.5) */
-	case ACOSH_FUNCTION:
+	case ACOSH_FUNCTION:		/* ln(x+(x^2-1)^.5) */
 		put_expression(equation, np, scratch, n, level + 3);
 		put_operator(equation, np, PLUS, level + 2);
 		put_expression(equation, np, scratch, n, level + 6);
 		put_operation(equation, np, POWER, 2.0, level + 5);
-		put_operation(equation, np, (function == ASINH_FUNCTION) ? PLUS : MINUS, 1.0, level + 4);
+		put_operation(equation, np, MINUS, 1.0, level + 4);
 		put_operation(equation, np, POWER, 0.5, level + 3);
 		put_operation(equation, np, LOGARITHM, 1.0, level + 1);
 		break;
@@ -312,6 +310,15 @@ make_hyperbolic (token_type *equation, int *np, int level, int function, int sta
 }
 
 /*
+ * Convert the last part of an expression, which starts at "start", to the hyperbolic sine of it at level + 1.
+ */
+void
+make_sinh (token_type *equation, int *np, int level, int start)
+{
+	make_hyperbolic(equation, np, level, SINH_FUNCTION, start);
+}
+
+/*
  * Append the operations of a function to its argument while parsing, which starts at "start".
  * "level" is that of the function in the expression, at most 10 tokens are appended.
  */
@@ -324,7 +331,6 @@ append_function (token_type *equation, int *np, int level, int function, int sta
 	case SINH_FUNCTION:
 	case COSH_FUNCTION:
 	case TANH_FUNCTION:
-	case ASINH_FUNCTION:
 	case ACOSH_FUNCTION:
 	case ATANH_FUNCTION:
 		make_hyperbolic(equation, np, level, function, start);

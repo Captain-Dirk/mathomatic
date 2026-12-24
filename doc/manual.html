@@ -682,9 +682,9 @@ There is a warning if solutions are missing, because the equation is a product o
 If the angle contains an inverse function of the variable, like in <b>cos(2*acos(x))=a</b>, the other periods give other solutions.
 Only basic simplifications are done, like <b>sin(x)^2+cos(x)^2</b> to 1, or <b>sin(pi/6)</b> to 1/2.
 The hyperbolic functions <b>sinh(x)</b>, <b>cosh(x)</b>, <b>tanh(x)</b>, <b>asinh(x)</b>, <b>acosh(x)</b>, <b>atanh(x)</b>
-are converted to powers of <b>e</b> and logarithms.
-This makes <b>asinh(x)</b> inaccurate for large negative numbers, use <b>-asinh(-x)</b> for them:
-at -10000000 only 4 digits are right, and from -100000000 on the result is minus infinity.
+are converted to powers of <b>e</b> and logarithms, except <b>asinh(x)</b>,
+which is built in, because its logarithm would be inaccurate for large negative numbers.
+It is also what <b>y=sinh(x)</b> is solved with.
 <p>
 The normal distribution is built in, too: <b>normcdf(x)</b> is the probability of a value below <b>x</b>,
 and <b>norminv(x)</b> is the inverse of that. The density <b>normpdf(x)</b>

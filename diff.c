@@ -170,6 +170,7 @@ d_recurse (token_type *equation, int *np, int loc, int level, long v)
 		return(d_recurse(equation, np, loc, level + 1, v));
 	case NORMCDF:
 	case NORMINV:
+	case ARCSINH:
 	case SINE:
 	case COSINE:
 	case TANGENT:
@@ -218,12 +219,13 @@ d_recurse (token_type *equation, int *np, int loc, int level, long v)
 		case ARCSINE:		/* (1-u^2)^(-1/2) */
 		case ARCCOSINE:		/* -(1-u^2)^(-1/2) */
 		case ARCTANGENT:	/* (1+u^2)^-1 */
+		case ARCSINH:		/* (1+u^2)^(-1/2) */
 			if (op == ARCCOSINE) {
 				put_constant(scratch, &j, -1.0, level);
 				put_operator(scratch, &j, TIMES, level);
 			}
 			put_constant(scratch, &j, 1.0, level + 2);
-			put_operator(scratch, &j, (op == ARCTANGENT) ? PLUS : MINUS, level + 2);
+			put_operator(scratch, &j, (op == ARCTANGENT || op == ARCSINH) ? PLUS : MINUS, level + 2);
 			put_expression(scratch, &j, &equation[loc], n, level + 4);
 			put_operation(scratch, &j, POWER, 2.0, level + 3);
 			put_operation(scratch, &j, POWER, (op == ARCTANGENT) ? -1.0 : -0.5, level + 1);
