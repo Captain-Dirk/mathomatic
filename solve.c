@@ -77,6 +77,7 @@ static int flip(token_type *side1p, int *side1np, token_type *side2p, int *side2
 static int solve_by_method(int method, long v, token_type *leftp, int *leftnp, token_type *rightp, int *rightnp);
 
 #define	SOLVE_METHODS	7	/* number of ways to solve an equation if the normal one fails */
+#define	METHOD_WORK	2000000	/* effort limit of each in the library, those that work rarely need a tenth of that */
 
 static int	repeat_count;
 static int	prev_n1, prev_n2;
@@ -177,6 +178,8 @@ solve_sub (
 )
 {
 	const int	n_left = max(*leftnp, 0), n_right = max(*rightnp, 0), n_other = n_other_solutions;
+	const int	old_symb = symb_flag, old_approximate = approximate_roots;
+	const unsigned long	limit = work_limit;
 	token_type	*saved;		/* copy of the equation */
 	jmp_buf		save_save;
 	volatile int	method;		/* 0 is the normal way, for the others see solve_by_method() */
@@ -192,15 +195,22 @@ solve_sub (
 	blt(&saved[n_left], rightp, n_right * sizeof(token_type));
 	blt(save_save, jmp_save, sizeof(jmp_save));
 	for (method = 0; method <= SOLVE_METHODS; method++) {
+#if	LIBRARY
+		if (method && (limit == 0 || work_done + METHOD_WORK < limit))
+			work_limit = work_done + METHOD_WORK;
+#endif
 		if ((i = setjmp(jmp_save)) == 0) {
 			if (method)
 				rv = solve_by_method(method, wantp->token.variable, leftp, leftnp, rightp, rightnp);
 			else
 				rv = solve_recurse(wantp, wantn, leftp, leftnp, rightp, rightnp);
-		} else if (method && i == 14) {
+		} else if (method && (i != 13 || (work_limit != limit && work_done > work_limit))) {
 			rv = i = 0;		/* it was only a try */
 		}
-		partial_flag = true;		/* might have been changed temporarily */
+		work_limit = limit;
+		partial_flag = true;		/* these might have been changed temporarily */
+		symb_flag = old_symb;
+		approximate_roots = old_approximate;
 		if (i != 0 || rv <= 0) {
 			blt(leftp, saved, n_left * sizeof(token_type));
 			*leftnp = n_left;
@@ -3163,13 +3173,13 @@ check_roots (attempt_type *a)
 	for (;;) {
 		for (i = 0; i < n_roots; i++) {
 			n = roots[i].passed + roots[i].likely;
-			if (roots[i].passed < points && (n || roots[i].failed < 4 * ROOT_POINTS || roots[i].failed < roots[i].unknown))
+			if (roots[i].passed < points && roots[i].likely < 4 * points && (n || roots[i].failed < 4 * ROOT_POINTS || roots[i].failed < roots[i].unknown))
 				break;
 			if (n && s.given && roots[i].failed && !roots[i].found)
 				break;
 		}
-		if (i >= n_roots || !next_sample(&s))
-			break;
+		if (i >= n_roots || (s.n_values == 1 && s.count >= ROOT_POINTS / 2) || !next_sample(&s))
+			break;		/* without other variables, all points are the same */
 		wanted = s.wanted;
 		hit = false;
 		real = false;

@@ -466,42 +466,43 @@ function_power (token_type *equation, int start, int end, int *locp, double *pow
 
 /*
  * Simplify sin(x)/cos(x) to tan(x), and the like, in the product from "start" to "end".
+ * The first function is the one at "loc".
  *
  * Return true if expression was modified.
  */
 static int
-simp_trig_product (token_type *equation, int *np, int start, int end)
+simp_trig_product (token_type *equation, int *np, int start, int end, int loc)
 {
 	part_type	factors[MAX_PARTS];
-	int		i, j, n, loc1, loc2, op1, op2, new_op, diff_sign;
+	int		i, j, n, loc2, op1, op2, new_op, diff_sign;
 	double		power1, power2;
 
 	n = split_parts(equation, start, end, TIMES, DIVIDE, factors);
-	for (i = 0; i < n; i++) {
-		if (!function_power(equation, factors[i].start, factors[i].end, &loc1, &power1))
+	for (i = 0; i < n && factors[i].end <= loc; i++)
+		;
+	if (i >= n || !function_power(equation, factors[i].start, factors[i].end, &loc2, &power1) || loc2 != loc)
+		return false;
+	op1 = equation[loc].token.operatr;
+	for (j = 0; j < n; j++) {
+		if (j == i || !function_power(equation, factors[j].start, factors[j].end, &loc2, &power2))
 			continue;
-		op1 = equation[loc1].token.operatr;
-		for (j = 0; j < n; j++) {
-			if (j == i || !function_power(equation, factors[j].start, factors[j].end, &loc2, &power2))
-				continue;
-			op2 = equation[loc2].token.operatr;
-			if (factors[i].op != factors[j].op)
-				power2 = -power2;
-			if (op1 == SINE && op2 == COSINE && power1 == -power2)
-				new_op = TANGENT;
-			else if (op1 == TANGENT && op2 == COSINE && power1 == power2)
-				new_op = SINE;
-			else if (op1 == SINE && op2 == TANGENT && power1 == -power2)
-				new_op = COSINE;
-			else
-				continue;
-			if (!se_compare(&equation[factors[i].start], loc1 - factors[i].start,
-			    &equation[factors[j].start], loc2 - factors[j].start, &diff_sign) || (diff_sign && op2 == TANGENT))
-				continue;
-			equation[loc1].token.operatr = new_op;
-			set_part(equation, np, factors[j].start, factors[j].end, 1.0);
-			return true;
-		}
+		op2 = equation[loc2].token.operatr;
+		if (factors[i].op != factors[j].op)
+			power2 = -power2;
+		if (op1 == SINE && op2 == COSINE && power1 == -power2)
+			new_op = TANGENT;
+		else if (op1 == TANGENT && op2 == COSINE && power1 == power2)
+			new_op = SINE;
+		else if (op1 == SINE && op2 == TANGENT && power1 == -power2)
+			new_op = COSINE;
+		else
+			continue;
+		if (!se_compare(&equation[factors[i].start], loc - factors[i].start,
+		    &equation[factors[j].start], loc2 - factors[j].start, &diff_sign) || (diff_sign && op2 == TANGENT))
+			continue;
+		equation[loc].token.operatr = new_op;
+		set_part(equation, np, factors[j].start, factors[j].end, 1.0);
+		return true;
 	}
 	return false;
 }
@@ -540,55 +541,54 @@ split_square (token_type *equation, part_type *term, int *startp, int *np)
 
 /*
  * Simplify a*sin(x)^2+a*cos(x)^2 to a, and a-a*sin(x)^2 to a*cos(x)^2, in the sum from "start" to "end".
+ * The first square is that of the function at "loc".
  *
  * Return true if expression was modified.
  */
 static int
-simp_trig_sum (token_type *equation, int *np, int start, int end)
+simp_trig_sum (token_type *equation, int *np, int start, int end, int loc)
 {
 	part_type	terms[MAX_PARTS];
-	int		i, j, n, n1, n2, loc1, loc2, start1, start2, diff_sign, shift;
+	int		i, j, n, n1 = 0, n2, loc2, start1, start2, diff_sign, shift;
 
 	n = split_parts(equation, start, end, PLUS, MINUS, terms);
-	for (i = 0; i < n; i++) {
-		n1 = 0;
-		loc1 = split_square(equation, &terms[i], &start1, &n1);
-		if (loc1 == 0)
+	for (i = 0; i < n && terms[i].end <= loc; i++)
+		;
+	if (i >= n || split_square(equation, &terms[i], &start1, &n1) != loc)
+		return false;
+	for (j = 0; j < n; j++) {
+		if (j == i)
 			continue;
-		for (j = 0; j < n; j++) {
-			if (j == i)
-				continue;
-			n2 = n1;
-			loc2 = split_square(equation, &terms[j], &start2, &n2);
-			if (loc2 && (equation[loc1].token.operatr == equation[loc2].token.operatr
-			    || !se_compare(&equation[start1], loc1 - start1, &equation[start2], loc2 - start2, &diff_sign)))
-				continue;
-			if (!se_compare(scratch, n1, &scratch[n1], n2 - n1, &diff_sign))
-				continue;
-			if (terms[i].op != terms[j].op)
-				diff_sign = !diff_sign;
-			if (diff_sign != (loc2 == 0))
-				continue;
-			if (loc2) {
-				n2 = n1;		/* the term without the square */
-			} else {			/* times the other square */
-				blt(scratch, &scratch[n1], (n2 - n1) * sizeof(token_type));
-				n2 -= n1;
-				for (n1 = 0; n1 < n2; n1++)
-					scratch[n1].level++;
-				put_operator(scratch, &n2, TIMES, 1);
-				put_expression(scratch, &n2, &equation[start1], loc1 - start1, 4);
-				put_operation(scratch, &n2, (equation[loc1].token.operatr == SINE) ? COSINE : SINE, 1.0, 3);
-				put_operation(scratch, &n2, POWER, 2.0, 2);
-				n1 = i;			/* it replaces the other term */
-				i = j;
-				j = n1;
-			}
-			shift = (j > i) ? n2 - (terms[i].end - terms[i].start) : 0;
-			replace_part(equation, np, terms[i].start, terms[i].end, n2);
-			set_part(equation, np, terms[j].start + shift, terms[j].end + shift, 0.0);
-			return true;
+		n2 = n1;
+		loc2 = split_square(equation, &terms[j], &start2, &n2);
+		if (loc2 && (equation[loc].token.operatr == equation[loc2].token.operatr
+		    || !se_compare(&equation[start1], loc - start1, &equation[start2], loc2 - start2, &diff_sign)))
+			continue;
+		if (!se_compare(scratch, n1, &scratch[n1], n2 - n1, &diff_sign))
+			continue;
+		if (terms[i].op != terms[j].op)
+			diff_sign = !diff_sign;
+		if (diff_sign != (loc2 == 0))
+			continue;
+		if (loc2) {
+			n2 = n1;		/* the term without the square */
+		} else {			/* times the other square */
+			blt(scratch, &scratch[n1], (n2 - n1) * sizeof(token_type));
+			n2 -= n1;
+			for (n1 = 0; n1 < n2; n1++)
+				scratch[n1].level++;
+			put_operator(scratch, &n2, TIMES, 1);
+			put_expression(scratch, &n2, &equation[start1], loc - start1, 4);
+			put_operation(scratch, &n2, (equation[loc].token.operatr == SINE) ? COSINE : SINE, 1.0, 3);
+			put_operation(scratch, &n2, POWER, 2.0, 2);
+			n1 = i;			/* it replaces the other term */
+			i = j;
+			j = n1;
 		}
+		shift = (j > i) ? n2 - (terms[i].end - terms[i].start) : 0;
+		replace_part(equation, np, terms[i].start, terms[i].end, n2);
+		set_part(equation, np, terms[j].start + shift, terms[j].end + shift, 0.0);
+		return true;
 	}
 	return false;
 }
@@ -623,6 +623,21 @@ enclosing_operator (token_type *equation, int n, int *startp, int *endp)
 }
 
 /*
+ * Return true if there is a sum anywhere in an expression.
+ */
+static int
+has_sum (token_type *p, int n)
+{
+	int	i;
+
+	for (i = 1; i < n; i += 2) {
+		if (p[i].token.operatr == PLUS || p[i].token.operatr == MINUS)
+			return true;
+	}
+	return false;
+}
+
+/*
  * Simplify trigonometric functions, and those of the normal distribution.
  *
  * Return true if expression was modified.
@@ -630,7 +645,7 @@ enclosing_operator (token_type *equation, int n, int *startp, int *endp)
 static int
 simp_function (token_type *equation, int *np)
 {
-	int		i, j, k, n, op, start, start2, end, level, diff_sign;
+	int		i, j, k, n, op, start, start2, end, level, squared, diff_sign;
 	double		d;
 	part_type	factors[MAX_PARTS];
 
@@ -683,7 +698,8 @@ simp_function (token_type *equation, int *np)
 			replace_part(equation, np, start, end, n);
 			return true;
 		}
-		for (j = i + 2; j < *np; j += 2) {
+/* Something like a-b and b-a, for a product with a negative number this has just been done: */
+		for (j = (op == NORMCDF || has_sum(&equation[start], i - start)) ? i + 2 : *np; j < *np; j += 2) {
 			if (equation[j].token.operatr != op || !get_operands(equation, *np, j, &start2, &k) || start2 <= i
 			    || !se_compare(&equation[start], i - start, &equation[start2], j - start2, &diff_sign) || !diff_sign)
 				continue;
@@ -697,17 +713,21 @@ simp_function (token_type *equation, int *np)
 		if (!IS_ANGLE(op))
 			continue;
 /* Look at the product and the sum it is in: */
+		squared = false;
 		level = (end < *np) ? equation[end].level : 0;
 		if (level && equation[end].token.operatr == POWER && equation[end+1].level == level && equation[end+1].kind == CONSTANT
-		    && (start == 0 || equation[start-1].level < level) && (end + 2 >= *np || equation[end+2].level < level))
+		    && (start == 0 || equation[start-1].level < level) && (end + 2 >= *np || equation[end+2].level < level)) {
+			squared = (op != TANGENT && equation[end+1].token.constant == 2.0);
 			end += 2;
+		}
 		k = enclosing_operator(equation, *np, &start, &end);
 		if (k == TIMES || k == DIVIDE) {
-			if (simp_trig_product(equation, np, start, end))
+			if (op != COSINE && simp_trig_product(equation, np, start, end, i))
 				return true;
-			k = enclosing_operator(equation, *np, &start, &end);
+			if (squared)
+				k = enclosing_operator(equation, *np, &start, &end);
 		}
-		if ((k == PLUS || k == MINUS) && simp_trig_sum(equation, np, start, end))
+		if (squared && (k == PLUS || k == MINUS) && simp_trig_sum(equation, np, start, end, i))
 			return true;
 	}
 	return false;
