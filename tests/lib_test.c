@@ -100,6 +100,7 @@ main(void)
 	reject("P=A*1.2.3");
 	reject("P=A;B=C");
 	reject("P=A\nB=C");
+	reject("P=A*(+inflation)");
 	expect("P=2A (B) 3\n", NULL, NULL, "P = 6*A*B");
 	expect("P=3 -4;", NULL, NULL, "P = -1");
 
@@ -122,6 +123,16 @@ main(void)
 	expect("X^4=A*X", "solve verifiable X", NULL, "X = A^(1/3)");
 	check("removed root is reported", matho_warning() != NULL);
 
+	/* signs of roots */
+	expect("Y=(A-B)/(B-A)^.5", "simplify", NULL, "Y = -1*((B - A)^(1/2))");
+	expect("Y=(-((-X)^3))^1.5", "simplify", NULL, "Y = X^(9/2)");
+
+	/* code */
+	check("ten factorials in C", parse("P=A!+B!+C!+D!+F!+G!+H!+J!+K!+M!") && run(0, "code c")
+	    && !strstr(result, "factorial") && strstr(result, "tgamma(M + 1.0)"));
+	expect("P=A!", "code python", NULL, "P = math.gamma(A + 1.0)");
+	expect("P=A^(2/3)", "code python", NULL, "P = (abs(A)**(2.0/3.0))");
+
 	/* a failure leaves the equation as it was, whatever the reason */
 	check("unsolvable", parse("A*X^2=B*X^7+X*C") && !run(0, "solve verifiable X"));
 	check("equation kept when unsolvable", run(0, "list") && strcmp(result, "A*X^2 = (B*X^7) + (X*C)") == 0);
@@ -133,6 +144,10 @@ main(void)
 	check("effort limit", parse(hang) && !run(0, "solve verifiable S") && strcmp(result, "Effort limit exceeded.") == 0);
 	check("equation kept at effort limit", run(0, "list") && strncmp(result, "Y = ", 4) == 0);
 	check("previous effort limit", matho_limit(0) == 500000);
+	matho_limit(1000000);
+	check("effort limit while factoring", parse("P=(1+A)*(1+B)*(1+C)*(1+D)*(1+F)*(1+G)*(1+H)*(1+J)*(1+K)*(1+M)*(1+N)*(1+Q)")
+	    && !run(0, "solve verifiable A") && strcmp(result, "Effort limit exceeded.") == 0);
+	matho_limit(0);
 	matho_abort();
 	expect("P=A+B", "solve verifiable A", NULL, "A = P - B");
 

@@ -41,7 +41,7 @@ matho_init(void)
  * Return the version of the Mathomatic symbolic math library
  * as a constant string: the version number, followed by the
  * source git hash if it was known at compile time,
- * for example "17.0.0 430b037".
+ * for example "17.0.1 430b037".
  *
  * Useful in cache keys of programs that store generated output,
  * which may change with the Mathomatic version.

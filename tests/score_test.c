@@ -544,7 +544,7 @@ main(int argc, char **argv)
 		}
 		score[2] += complete;
 	}
-	matho_limit(100000);				/* saves time, few need more */
+	matho_limit(200000);				/* saves time, few need more */
 	n_relation = 1000;
 	while (score[3] < N_RANDOM) {
 		start_random(++n_relation);

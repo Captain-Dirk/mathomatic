@@ -36,6 +36,28 @@ check() {
 	fi
 }
 
+## Results of solving, simplifying, and parsing.
+
+# The same as run(), but the result in single-line format.
+line() {
+	printf '%s\n' 'set no display2d' "$@" | "$MATHO" -q -c 2>&1 | grep -v '^$' | tail -n 1
+}
+
+check "false root is removed" 'x = y - b' \
+	"`line 'y = (x^2-b^2)/(x-b)' 'solve verify x' 'list'`"
+check "false root is removed, more terms" 'd = y - 1 - b - s' \
+	"`line 'y = b+(s^2-d^2)/(s-d)+1' 'solve verify d' 'list'`"
+check "false root is removed, large constant" 'x = y - 9409' \
+	"`line 'y = (9409^2-x^2)/(9409-x)' 'solve verify x' 'list'`"
+check "sign of u*(-u)^.5" 'y = -1*((b - a)^(1/2))' \
+	"`line 'y = (a-b)/(b-a)^.5' 'simplify'`"
+check "root of a power of a negated product" 'y = x^(9/2)' \
+	"`line 'y = (-((-x)^3))^1.5' 'simplify'`"
+
+nested=`awk 'BEGIN { for (i = 0; i < 90; i++) printf "(1+x*"; printf "x"; for (i = 0; i < 90; i++) printf ")" }'`
+check "compare 90 nested parentheses" 'is equal to z' \
+	"`line "y = $nested" "z = $nested" 'compare 1 2'`"
+
 ## Textual checks of the emitted code.
 
 check "square strength reduction" '(x*x)' \

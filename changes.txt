@@ -503,7 +503,7 @@ CHANGES MADE TO MATHOMATIC 16.0.5 TO BRING IT UP TO VERSION 17.0.0:
 
 Mathomatic version 17.0.0, first release of the continuation fork.
 
-CHANGES MADE TO MATHOMATIC 17.0.0 TO BRING IT UP TO THE NEXT VERSION:
+CHANGES MADE TO MATHOMATIC 17.0.0 TO BRING IT UP TO VERSION 17.0.1:
 
 12/23/26 - Bug fixes for use as an embedded solver.
 
@@ -521,7 +521,17 @@ CHANGES MADE TO MATHOMATIC 17.0.0 TO BRING IT UP TO THE NEXT VERSION:
            to read back as exactly the same number, up to 17;
            numbers are read and written with a decimal point in any locale;
            running out of "sign" variables is an error, the last one was
-           used repeatedly.
+           used repeatedly;
+           u*(-u)^.5 was simplified to +(-u)^1.5, for example
+           (a-b)/(b-a)^.5 became +(b-a)^.5 instead of -(b-a)^.5;
+           (-((-x)^3))^1.5 became -(x^4.5);
+           "+inflation" was read as inf*lation;
+           generated code had room for only 8 factorials or square roots,
+           others did not compile in C; "code python" uses math.gamma() for
+           factorials, and a real x^(2/3) for negative numbers.
+
+           Comparing deeply nested expressions needed 90 KB of stack for
+           each level, and could crash.
 
            An equation that can't be solved is left unchanged, also when
            "solve verifiable" fails or the solve is aborted.
@@ -531,6 +541,7 @@ CHANGES MADE TO MATHOMATIC 17.0.0 TO BRING IT UP TO THE NEXT VERSION:
            handler made integer division by zero loop forever;
            added matho_limit() and matho_abort(), and a default effort
            limit, as some small equations take practically forever;
+           factoring long sums counts, too;
            matho_parse() reports an error if anything follows a semicolon
            or line break, instead of ignoring it;
            a removed solution of 0 is reported by matho_warning();
@@ -541,3 +552,9 @@ CHANGES MADE TO MATHOMATIC 17.0.0 TO BRING IT UP TO THE NEXT VERSION:
            fixed set of typical and random relations, checks every root and
            the generated code numerically, and fails if the score is worse
            than the last one recorded in "tests/lib_score.txt".
+
+Mathomatic version 17.0.1.
+
+This is the last version with the library interface around matho_process().
+New development is in the branch "2.0", which starts with version 2.0.0 and
+has a different, incompatible library interface. Here only bugs are fixed.

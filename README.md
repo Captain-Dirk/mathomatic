@@ -3,6 +3,12 @@
 **A small, portable computer algebra system in plain C — and the rare one
 that hands you its solutions as compilable C code.**
 
+> **This branch, `master`, is version 17. It keeps the library interface around
+> `matho_process()` and only gets bug fixes.** New development is version 2.0.0
+> in the branch [`2.0`](https://github.com/Captain-Dirk/mathomatic/tree/2.0).
+> Its library has a new call interface that is totally incompatible with this
+> one: programs written for version 17 neither compile nor run with it.
+
 Mathomatic was written by George Gesslein II between 1987 and 2012 and
 released under the GNU LGPL. After the author's death the project site
 vanished; his final release (16.0.5) is preserved unchanged in a read-only
