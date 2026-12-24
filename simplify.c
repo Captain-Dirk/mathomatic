@@ -174,6 +174,89 @@ org_recurse (
 }
 
 /*
+ * Simplify ln(e^x) and e^ln(x) to x, and e^(k*ln(x)) to x^k.
+ *
+ * Return true if expression was modified.
+ */
+static int
+simp_log (token_type *equation, int *np)
+{
+	int	i, j, k, start, end, level;
+
+	for (i = 1; i < *np; i += 2) {
+		level = equation[i].level;
+		switch (equation[i].token.operatr) {
+		case LOGARITHM:
+/* The operand is e^x if it starts with e, followed by a power operator on the same, lowest level. */
+			for (start = i - 1; start > 0 && equation[start-1].level > level; start--)
+				;
+			if (i - start < 3 || equation[start].kind != VARIABLE || equation[start].token.variable != V_E
+			    || equation[start+1].token.operatr != POWER || equation[start+1].level != level + 1)
+				continue;
+			for (j = start + 3; j < i && equation[j].level > level + 1; j += 2)
+				;
+			if (j < i)
+				continue;	/* something like e^x^y */
+			blt(&equation[i], &equation[i+2], (*np - (i + 2)) * sizeof(token_type));
+			*np -= 2;
+			blt(&equation[start], &equation[start+2], (*np - (start + 2)) * sizeof(token_type));
+			*np -= 2;
+			return true;
+		case POWER:
+			if (equation[i-1].kind != VARIABLE || equation[i-1].token.variable != V_E
+			    || (i > 1 && equation[i-2].level >= level))
+				continue;
+			for (end = i + 1; end < *np && equation[end].level > level; end++)
+				;
+			if (end < *np && equation[end].level == level)
+				continue;	/* something like e^x^y */
+/* Find a logarithm in the exponent that is not part of anything but a product: */
+			for (j = i + 2; j < end; j += 2) {
+				if (equation[j].token.operatr != LOGARITHM)
+					continue;
+				if (equation[j].level == level + 1) {
+					start = i + 1;
+					break;
+				}
+				if (equation[j].level != level + 2)
+					continue;
+				for (start = j - 1; equation[start-1].level > level + 1; start--)
+					;
+				if (equation[start-1].level == level + 1 && equation[start-1].token.operatr != TIMES)
+					continue;	/* divided by the logarithm, or not a product */
+				for (k = i + 2; k < end; k += 2) {
+					if (equation[k].level == level + 1
+					    && equation[k].token.operatr != TIMES && equation[k].token.operatr != DIVIDE)
+						break;
+				}
+				if (k < end)
+					continue;
+				break;
+			}
+			if (j >= end)
+				continue;
+/* The logarithm is from start to j + 1. Its operand replaces e, and 1 replaces the logarithm. */
+			if (*np + j - start > n_tokens)
+				error_huge();
+			blt(scratch, &equation[start], (j - start) * sizeof(token_type));
+			equation[start] = one_token;
+			equation[start].level = level + 1;
+			k = j - start;		/* length of the operand */
+			blt(&equation[start+1], &equation[j+2], (*np - (j + 2)) * sizeof(token_type));
+			*np -= j + 1 - start;
+			blt(&equation[i-1+k], &equation[i], (*np - i) * sizeof(token_type));
+			*np += k - 1;
+			blt(&equation[i-1], scratch, k * sizeof(token_type));
+			for (j = i - 1; j < i - 1 + k; j++) {
+				equation[j].level += 2;		/* certainly deeper than the power operator */
+			}
+			return true;
+		}
+	}
+	return false;
+}
+
+/*
  * Count the effort, and leave the current operation if there was too much of it, or if it shall be aborted.
  * To be called wherever much time is spent, "n" is about the number of tokens processed.
  */
@@ -222,7 +305,7 @@ elim_loop (
 				organize(equation, np);
 			} while (combine_constants(equation, np, true));
 		} while (elim_k(equation, np));
-	} while (simp_pp(equation, np));
+	} while (simp_pp(equation, np) || simp_log(equation, np));
 	if (reorder(equation, np)) {
 		do {
 			organize(equation, np);
@@ -993,7 +1076,9 @@ simp_pp (token_type *equation, int *np)
 		for (j = i + 2; j < *np; j += 2) {
 			jlevel = equation[j].level;
 			if (jlevel == ilevel - 1 && equation[j].token.operatr == POWER) {
-				if (!symb_flag && (equation[i-1].level != ilevel || equation[i-1].kind != CONSTANT || equation[i-1].token.constant < 0)) {
+				if (!symb_flag && !(equation[i-1].level == ilevel
+				    && ((equation[i-1].kind == CONSTANT && equation[i-1].token.constant >= 0)
+				    || (equation[i-1].kind == VARIABLE && equation[i-1].token.variable == V_E)))) {
 					if (jlevel == equation[j+1].level && equation[j+1].kind == CONSTANT) {
 						f_to_fraction(equation[j+1].token.constant, &numerator, &denominator);
 						if (fmod(denominator, 2.0) == 0.0) {
@@ -1422,6 +1507,12 @@ calc (
 #endif
 #endif
 		*k1p = d;
+		break;
+	case LOGARITHM:
+/* Keep things like ln(2) as they are, like roots, because they can't be represented exactly. */
+		if (!(*k1p > 0.0) || (*k1p != 1.0 && !approximate_roots))
+			return false;
+		*k1p = log(*k1p);
 		break;
 	default:
 		return false;

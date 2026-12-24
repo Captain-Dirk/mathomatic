@@ -58,6 +58,25 @@ nested=`awk 'BEGIN { for (i = 0; i < 90; i++) printf "(1+x*"; printf "x"; for (i
 check "compare 90 nested parentheses" 'is equal to z' \
 	"`line "y = $nested" "z = $nested" 'compare 1 2'`"
 
+## Logarithms and other functions.
+
+check "solve for a variable in an exponent" 'n = ln(f/p)/ln(1 + r)' \
+	"`line 'f = p*(1+r)^n' 'solve n' 'list'`"
+check "solve for a variable in a logarithm" 'a = e^p*b' \
+	"`line 'p = ln(a/b)' 'solve a' 'list'`"
+check "derivative of ln()" "1/x" \
+	"`line 'y = ln(x)' 'derivative x'`"
+check "derivative with the variable in the exponent" 'ln(a)' \
+	"`line 'y = a^x' 'derivative x'`"
+check "ln() and exp() cancel" 'y = x' \
+	"`line 'y = ln(exp(x))'`"
+check "sqrt(), cbrt(), abs()" 'y = (x^(1/2)) + (x^(1/3)) + ((x^2)^(1/2))' \
+	"`line 'y = sqrt(x)+cbrt(x)+abs(x)'`"
+check "log() and exp() in C" '(log(x) + exp(a*x))' \
+	"`run 'y = ln(x)+exp(a*x)' 'code c'`"
+check "log() and exp() in Python" '(math.log(x) + math.exp(a*x))' \
+	"`run 'y = ln(x)+exp(a*x)' 'code python'`"
+
 ## Textual checks of the emitted code.
 
 check "square strength reduction" '(x*x)' \

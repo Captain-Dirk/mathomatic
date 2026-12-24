@@ -1174,6 +1174,8 @@ next_argument:
 			EP("    + add           - subtract or negate");
 			EP("    = equate      (denotes equivalence; lowest precedence)\n");
 
+			EP("Functions are ln(x), exp(x), sqrt(x), cbrt(x), and abs(x) or |x|.\n");
+
 			SP("Multiple operators of the same precedence level are grouped left to right.");
 			SP("Parentheses are used to override operator precedence and group things together.");
 			EP("Valid parentheses characters are () and {}.  [] are reserved for arrays.\n");

@@ -227,7 +227,7 @@ int set_error_level(char *cp);
 double str_to_double(const char *cp, char **endp);
 int var_is_const(long v, double *dp);
 int subst_constants(token_type *equation, int *np);
-int my_strlcpy(char *dest, char *src, int n);
+int my_strlcpy(char *dest, const char *src, int n);
 /* poly.c */
 int poly_in_v_sub(token_type *p1, int n, long v, int allow_divides);
 int poly_in_v(token_type *p1, int n, long v, int allow_divides);

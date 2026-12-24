@@ -91,6 +91,21 @@ d_recurse (token_type *equation, int *np, int loc, int level, long v)
 		}
 		return true;
 	}
+/* The derivative of anything without the variable is 0, even if a part of it is infinite like that of 0^.5. */
+	for (endloc = loc; endloc < *np && equation[endloc].level >= level; endloc++) {
+		if (equation[endloc].kind == VARIABLE
+		    && ((v == MATCH_ANY && (equation[endloc].token.variable & VAR_MASK) > SIGN)
+		    || equation[endloc].token.variable == v))
+			break;
+	}
+	if (endloc >= *np || equation[endloc].level < level) {
+		blt(&equation[loc+1], &equation[endloc], (*np - endloc) * sizeof(token_type));
+		*np -= endloc - (loc + 1);
+		equation[loc].level = level;
+		equation[loc].kind = CONSTANT;
+		equation[loc].token.constant = 0.0;
+		return true;
+	}
 	for (op = 0, oploc = endloc = loc + 1; endloc < *np && equation[endloc].level >= level; endloc += 2) {
 		if (equation[endloc].level == level) {
 			switch (op) {
@@ -118,6 +133,20 @@ d_recurse (token_type *equation, int *np, int loc, int level, long v)
 		goto d_divide;
 	case POWER:
 		goto d_power;
+	case LOGARITHM:
+/* Differentiate the natural logarithm: d(ln(u)) = d(u)/u. */
+		n = oploc - loc;
+		if (*np + n - 1 > n_tokens) {
+			error_huge();
+		}
+		equation[oploc].token.operatr = DIVIDE;
+		blt(&equation[oploc+1+n], &equation[endloc], (*np - endloc) * sizeof(token_type));
+		*np += n - 1;
+		blt(&equation[oploc+1], &equation[loc], n * sizeof(token_type));
+		for (i = loc; i < oploc; i++) {
+			equation[i].level++;
+		}
+		return(d_recurse(equation, np, loc, level + 1, v));
 	default:
 /* Differentiate an unsupported operator. */
 /* This is possible if the expression doesn't contain the specified variable. */
@@ -203,14 +232,14 @@ d_divide:
 	return(d_recurse(equation, np, loc, level + 3, v));
 d_power:
 /* Differentiate POWER operator. */
-/* Since we don't have symbolic logarithms, do all we can without them. */
+/* With the variable in the exponent, use d(u^w) = u^w*d(w*ln(u)); ln(u) is a number if u is. */
 	for (i = oploc; i < endloc; i++) {
 		if (equation[i].kind == VARIABLE
 		    && ((v == MATCH_ANY && (equation[i].token.variable & VAR_MASK) > SIGN)
 		    || equation[i].token.variable == v)) {
 			if (parse_complex(&equation[loc], oploc - loc, &c)) {
 				c = complex_log(c);
-				n = (endloc - oploc) + 6;
+				n = (endloc - oploc) + ((c.im == 0.0) ? 2 : 6);
 				if (*np + n > n_tokens) {
 					error_huge();
 				}
@@ -221,26 +250,28 @@ d_power:
 				equation[n].kind = OPERATOR;
 				equation[n].token.operatr = TIMES;
 				n++;
-				equation[n].level = level + 1;
+				equation[n].level = (c.im == 0.0) ? level : level + 1;
 				equation[n].kind = CONSTANT;
 				equation[n].token.constant = c.re;
 				n++;
-				equation[n].level = level + 1;
-				equation[n].kind = OPERATOR;
-				equation[n].token.operatr = PLUS;
-				n++;
-				equation[n].level = level + 2;
-				equation[n].kind = CONSTANT;
-				equation[n].token.constant = c.im;
-				n++;
-				equation[n].level = level + 2;
-				equation[n].kind = OPERATOR;
-				equation[n].token.operatr = TIMES;
-				n++;
-				equation[n].level = level + 2;
-				equation[n].kind = VARIABLE;
-				equation[n].token.variable = IMAGINARY;
-				n++;
+				if (c.im != 0.0) {
+					equation[n].level = level + 1;
+					equation[n].kind = OPERATOR;
+					equation[n].token.operatr = PLUS;
+					n++;
+					equation[n].level = level + 2;
+					equation[n].kind = CONSTANT;
+					equation[n].token.constant = c.im;
+					n++;
+					equation[n].level = level + 2;
+					equation[n].kind = OPERATOR;
+					equation[n].token.operatr = TIMES;
+					n++;
+					equation[n].level = level + 2;
+					equation[n].kind = VARIABLE;
+					equation[n].token.variable = IMAGINARY;
+					n++;
+				}
 				equation[n].level = level;
 				equation[n].kind = OPERATOR;
 				equation[n].token.operatr = TIMES;
@@ -251,7 +282,38 @@ d_power:
 				}
 				return(d_recurse(equation, np, n, level + 1, v));
 			}
-			return false;
+			n = (endloc - loc) + 3;		/* ... times w times ln(u) */
+			if (*np + n > n_tokens) {
+				error_huge();
+			}
+			blt(&equation[endloc+n], &equation[endloc], (*np - endloc) * sizeof(token_type));
+			*np += n;
+			for (i = loc; i < endloc; i++) {
+				equation[i].level++;
+			}
+			n = endloc;
+			equation[n].level = level;
+			equation[n].kind = OPERATOR;
+			equation[n].token.operatr = TIMES;
+			n++;
+			j = n;
+			blt(&equation[n], &equation[oploc+1], (endloc - (oploc + 1)) * sizeof(token_type));
+			n += endloc - (oploc + 1);
+			equation[n].level = level + 1;
+			equation[n].kind = OPERATOR;
+			equation[n].token.operatr = TIMES;
+			n++;
+			blt(&equation[n], &equation[loc], (oploc - loc) * sizeof(token_type));
+			for (i = 0; i < oploc - loc; i++, n++) {
+				equation[n].level++;
+			}
+			equation[n].level = level + 2;
+			equation[n].kind = OPERATOR;
+			equation[n].token.operatr = LOGARITHM;
+			n++;
+			equation[n] = one_token;
+			equation[n].level = level + 2;
+			return(d_recurse(equation, np, j, level + 1, v));
 		}
 	}
 	blt(scratch, &equation[oploc+1], (endloc - (oploc + 1)) * sizeof(token_type));

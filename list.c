@@ -619,6 +619,54 @@ list_expression (
 }
 
 /*
+ * Return the name of the function whose argument is in the parentheses
+ * that open at p1[i] with the passed level, or an empty string if there is none.
+ */
+static const char *
+function_name (token_type *p1, int n, int i, int level)
+{
+	for (i++; i < n && p1[i].level >= level; i += 2) {
+		if (p1[i].level == level) {
+			if (p1[i].token.operatr == LOGARITHM)
+				return "ln";
+			break;
+		}
+	}
+	return "";
+}
+
+/*
+ * Return true if the constant at index "i" needs parentheses because it is negative.
+ * As the operand of ln() it has them already.
+ */
+static int
+negative_constant (token_type *p1, int n, int i)
+{
+	return (p1[i].token.constant < 0.0
+	    && !(i + 1 < n && p1[i+1].level == p1[i].level && p1[i+1].token.operatr == LOGARITHM));
+}
+
+/*
+ * If the parentheses with the passed level around p1[i] are directly inside those of ln(),
+ * return the operator that is in them, otherwise 0.
+ * "i" is either the start of the operand, or the location of the logarithm operator after it.
+ * This is for omitting the inner parentheses in ln((a + b)).
+ */
+static int
+logarithm_operand (token_type *p1, int n, int i, int level)
+{
+	for (i |= 1; i < n && p1[i].level >= level; i += 2)
+		;
+	if (i >= n || p1[i].level != level - 1 || p1[i].token.operatr != LOGARITHM)
+		return 0;
+	for (i -= 2; i > 0 && p1[i].level >= level; i -= 2) {
+		if (p1[i].level == level)
+			return p1[i].token.operatr;
+	}
+	return 0;
+}
+
+/*
  * Convert an expression to a text string and store in "string" if
  * "string" is not NULL.  "string" need not be initialized,
  * but must be long enough to contain the expression.
@@ -650,7 +698,7 @@ list_string_sub (
 )
 			/* 1 for Maxima, 2 for other, 3 for gnuplot, 4 for hexadecimal */
 {
-	int	i, j, k, i1;
+	int	i, j, k, i1, op;
 	int	min1;
 	int	cur_level;
 	char	*cp;
@@ -675,7 +723,10 @@ list_string_sub (
 	if (precision >= DEFAULT_PRECISION)
 		max_precision = EXACT_DIGITS;
 #endif
-	cur_level = min1 = min_level(p1, n);
+	min1 = min_level(p1, n);
+	if (n > 1 && *function_name(p1, n, 0, min1))
+		min1--;		/* needs parentheses around all */
+	cur_level = min1;
 	for (i = 0; i < n; i++) {
 		power_flag = false;
 		if (export_flag == 0 && !high_prec) {
@@ -698,12 +749,21 @@ list_string_sub (
 			k = abs(j);
 		for (i1 = 1; i1 <= k; i1++) {
 			if (j > 0) {
+				op = logarithm_operand(p1, n, i, cur_level);
 				cur_level--;
+				if (op && op != LOGARITHM)
+					continue;
 				APPEND(")");
 				if (cflag)
 					set_color(cur_level-min1);
 			} else {
 				cur_level++;
+				op = logarithm_operand(p1, n, i, cur_level);
+				if (op && op != LOGARITHM)
+					continue;
+				if (*function_name(p1, n, i, cur_level)) {
+					APPEND((export_flag == 1 || export_flag == 3) ? "log" : "ln");	/* Maxima and gnuplot say log */
+				}
 				if (cflag)
 					set_color(cur_level-min1);
 				APPEND("(");
@@ -731,7 +791,7 @@ list_string_sub (
 				neutral_point(buf);
 			} else {
 				format_double(buf, sizeof(buf), "%.*g", min(precision, DBL_DIG), max_precision, p1[i].token.constant);
-				if (p1[i].token.constant < 0.0 && (i + 1) < n && p1[i+1].level == p1[i].level
+				if (negative_constant(p1, n, i) && (i + 1) < n && p1[i+1].level == p1[i].level
 				    && (p1[i+1].token.operatr >= POWER)) {
 					snprintf(buf2, sizeof(buf2), "(%s)", buf);
 					APPEND(buf2);
@@ -740,7 +800,7 @@ list_string_sub (
 				}
 				break;
 			}
-			if (p1[i].token.constant < 0.0) {
+			if (negative_constant(p1, n, i)) {
 				snprintf(buf2, sizeof(buf2), "(%s)", buf);
 				APPEND(buf2);
 			} else {
@@ -781,6 +841,10 @@ list_string_sub (
 				break;
 			case FACTORIAL:
 				cp = "!";
+				i++;
+				break;
+			case LOGARITHM:		/* the name is in front of the parentheses */
+				cp = "";
 				i++;
 				break;
 			}
@@ -958,10 +1022,10 @@ list_code (
     int int_flag			/* integer arithmetic flag, should work with any language */
 )
 {
-	int	i, j, k, i1, i2, e2;
+	int	i, j, k, i1, i2, e2, op;
 	int	min1;
 	int	cur_level;
-	char	*cp;
+	const char	*cp;
 	char	buf[500], buf2[500];
 	int	len = 0;
 	double	d;
@@ -983,7 +1047,10 @@ list_code (
 		k = abs(j);
 		for (i1 = 1; i1 <= k; i1++) {
 			if (j > 0) {
+				op = logarithm_operand(equation, *np, i, cur_level);
 				cur_level--;
+				if (op == PLUS || op == MINUS || op == TIMES || op == DIVIDE)
+					continue;
 				APPEND(")");
 			} else {
 				cur_level++;
@@ -1007,7 +1074,28 @@ list_code (
 							break;	/* operator already handled by an enclosing pattern below */
 						switch (equation[i2].token.operatr) {
 						case POWER:
-							if (equation[i2-1].level == cur_level
+							if (!int_flag && equation[i].kind == VARIABLE && equation[i].token.variable == V_E
+							    && equation[i].level == cur_level) {
+/* exp() is more accurate than a power of the rounded number e. */
+								char	*u_string, *composed;
+								size_t	size;
+
+								for (e2 = i2 + 2; e2 < *np && equation[e2].level > cur_level; e2++)
+									;
+								u_string = code_span_string(&equation[i2+1], e2 - (i2 + 1), language, int_flag);
+								if (u_string) {
+									size = strlen(u_string) + 16;
+									composed = (char *) malloc(size);
+									if (composed) {
+										snprintf(composed, size, (*u_string == '(') ? "%sexp%s" : "%sexp(%s)",
+										    language == C ? "" : language == JAVA ? "Math." : "math.", u_string);
+										APPEND(composed);
+										free(composed);
+										compose_end = e2;
+									}
+									free(u_string);
+								}
+							} else if (equation[i2-1].level == cur_level
 							    && equation[i2+1].level == cur_level
 							    && equation[i2+1].kind == CONSTANT
 							    && equation[i2+1].token.constant == 2.0) {
@@ -1188,6 +1276,9 @@ list_code (
 								APPEND("factorial");
 							}
 							break;
+						case LOGARITHM:
+							APPEND(language == C ? "log" : language == JAVA ? "Math.log" : "math.log");
+							break;
 						case IDIVIDE:
 /* Integer division truncates; the "/" operator of floating point operands doesn't. */
 							if (int_flag)
@@ -1298,6 +1389,9 @@ list_code (
 					cur_level--;
 					break;
 				}
+				op = logarithm_operand(equation, *np, i, cur_level);
+				if (op == PLUS || op == MINUS || op == TIMES || op == DIVIDE)
+					continue;
 				APPEND("(");
 			}
 		}
@@ -1373,6 +1467,7 @@ list_code (
 				}
 				break;
 			case FACTORIAL:
+			case LOGARITHM:
 				cp = "";
 				i++;
 				break;
@@ -1643,7 +1738,7 @@ flist_recurse (
     int *lowp
 )
 {
-	int	i, j, k, i1;
+	int	i, j, k, i1, op;
 	int	l1, l2;
 	int	ii;
 	int	stop_at;
@@ -1660,6 +1755,8 @@ flist_recurse (
 
 	if (string)
 		current_len = strlen(string);
+	if (n > 1 && min_level(p1, n) == cur_level && *function_name(p1, n, 0, cur_level))
+		cur_level--;		/* needs parentheses around all */
 	start_level = cur_level;
 	*highp = line;
 	*lowp = line;
@@ -1734,7 +1831,10 @@ check_again:
 		}
 		for (i1 = 1; i1 <= k; i1++) {
 			if (j > 0) {
+				op = logarithm_operand(p1, n, i, cur_level);
 				cur_level--;
+				if (op && op != LOGARITHM)
+					continue;
 				len++;
 				if (oflag) {
 					APPEND2(")");
@@ -1743,8 +1843,13 @@ check_again:
 				}
 			} else {
 				cur_level++;
+				op = logarithm_operand(p1, n, i, cur_level);
+				if (op && op != LOGARITHM)
+					continue;
 				len++;
+				len += strlen(function_name(p1, n, i, cur_level));
 				if (oflag) {
+					APPEND2(function_name(p1, n, i, cur_level));
 					if (cflag)
 						set_color(cur_level-1);
 					APPEND2("(");
@@ -1816,7 +1921,7 @@ check_again:
 				i++;
 				len += snprintf(buf, sizeof(buf), "-");
 			} else if (finance_option >= 0) {
-				if (p1[i].token.constant < 0.0) {
+				if (negative_constant(p1, n, i)) {
 #if	THOUSANDS_SEPARATOR
 					len += snprintf(buf, sizeof(buf), "(%'.*f)", finance_option, p1[i].token.constant);
 #else
@@ -1830,7 +1935,7 @@ check_again:
 #endif
 				}
 			} else {
-				if (p1[i].token.constant < 0.0 && (i + 1) < n && p1[i+1].level == p1[i].level
+				if (negative_constant(p1, n, i) && (i + 1) < n && p1[i+1].level == p1[i].level
 				    && (p1[i+1].token.operatr >= POWER)) {
 					len += snprintf(buf, sizeof(buf), "(%.*g)", precision, p1[i].token.constant);
 				} else {
@@ -1917,6 +2022,10 @@ check_again:
 			case FACTORIAL:
 				cp = "!";
 				len++;
+				i++;
+				break;
+			case LOGARITHM:		/* the name is in front of the parentheses */
+				cp = "";
 				i++;
 				break;
 			default:

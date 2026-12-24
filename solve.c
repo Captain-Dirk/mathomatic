@@ -342,6 +342,7 @@ no_simp:
 				case TIMES:
 				case DIVIDE:
 				case POWER:
+				case LOGARITHM:
 					b1 = trhs;
 					op = PLUS;
 					for (p1 = b1; p1 < ep; p1++)
@@ -1244,6 +1245,7 @@ g_of_f (
 	case DIVIDE:
 	case POWER:
 	case MODULUS:
+	case LOGARITHM:
 		break;
 	default:
 		return false;
@@ -1252,6 +1254,7 @@ g_of_f (
 		if (p1->level == 1) {
 			switch (p1->token.operatr) {
 			case FACTORIAL:
+			case LOGARITHM:
 				op = PLUS;
 				continue;
 			case MODULUS:
@@ -1262,11 +1265,66 @@ g_of_f (
 		}
 	}
 	operandn = p1 - operandp;
+	if (op == LOGARITHM) {
+		debug_string(1, _("Raising e to the power of both equation sides:"));
+		if (*side2np + 2 > n_tokens) {
+			error_huge();
+		}
+		blt(&side2p[2], side2p, *side2np * sizeof(token_type));
+		*side2np += 2;
+		for (p2 = &side2p[2]; p2 < &side2p[*side2np]; p2++) {
+			p2->level++;
+		}
+		side2p[0].level = 1;
+		side2p[0].kind = VARIABLE;
+		side2p[0].token.variable = V_E;
+		side2p[1].level = 1;
+		side2p[1].kind = OPERATOR;
+		side2p[1].token.operatr = POWER;
+		*side1np = (operandp - 1) - side1p;
+		return true;
+	}
+	if (op == POWER && operandp == side1p
+	    && !(parse_complex(side2p, *side2np, &c1) && parse_complex(operandp, operandn, &c2))) {
+/* The solve variable is in the exponent of u^x = y, so x = ln(y)/ln(u). */
+		debug_string(1, _("Taking logarithm of both equation sides:"));
+		if (*side2np + operandn + 5 > n_tokens) {
+			error_huge();
+		}
+		for (p2 = side2p; p2 < &side2p[*side2np]; p2++) {
+			p2->level += 2;
+		}
+		p2->level = 2;
+		p2->kind = OPERATOR;
+		p2->token.operatr = LOGARITHM;
+		p2++;
+		*p2 = one_token;
+		p2->level = 2;
+		p2++;
+		if (operandn != 1 || operandp->kind != VARIABLE || operandp->token.variable != V_E) {
+			p2->level = 1;
+			p2->kind = OPERATOR;
+			p2->token.operatr = DIVIDE;
+			p2++;
+			blt(p2, operandp, operandn * sizeof(token_type));
+			ep = p2 + operandn;
+			for (; p2 < ep; p2++) {
+				p2->level += 2;
+			}
+			p2->level = 2;
+			p2->kind = OPERATOR;
+			p2->token.operatr = LOGARITHM;
+			p2++;
+			*p2 = one_token;
+			p2->level = 2;
+			p2++;
+		}
+		*side2np = p2 - side2p;
+		blt(side1p, p1 + 1, (*side1np - (operandn + 1)) * sizeof(token_type));
+		*side1np -= operandn + 1;
+		return true;
+	}
 	if (op == POWER && operandp == side1p) {
-		if (!parse_complex(side2p, *side2np, &c1))
-			return false;
-		if (!parse_complex(operandp, operandn, &c2))
-			return false;
 		debug_string(1, _("Taking logarithm of both equation sides:"));
 		errno = 0;
 		c1 = complex_div(complex_log(c1), complex_log(c2));
@@ -1581,6 +1639,13 @@ eval_operator (approx_type a, int op, approx_type b)
 		r.value = tgamma(a.value + 1.0);
 		r.error = 2.0 * fabs(r.value * log(fabs(a.value) + 2.0)) * a.error;
 		break;
+	case LOGARITHM:
+		if (a.value > 0.0) {
+			r.value = log(a.value);
+			if (a.value > a.error)
+				r.error = a.error / (a.value - a.error);
+		}
+		break;
 	}
 	r.error += 4.0 * DBL_EPSILON * fabs(r.value);
 	return r;
@@ -1627,7 +1692,7 @@ eval_expr (
 		for (i += 2; i < n && p1[i].level > level; i += 2)
 			;
 		d2.value = d2.error = 0.0;
-		if (op != FACTORIAL)
+		if (op < FACTORIAL)
 			d2 = eval_expr(&p1[start], i - start, values, n_values);
 		d = eval_operator(d, op, d2);
 	}

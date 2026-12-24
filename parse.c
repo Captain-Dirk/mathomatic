@@ -63,6 +63,62 @@ put_up_arrow (
 	error(cp);
 }
 
+/* Functions that can be used in input: */
+enum function_list {
+	SQRT_FUNCTION = 1,
+	CBRT_FUNCTION,
+	ABS_FUNCTION,
+	EXP_FUNCTION,
+	LN_FUNCTION
+};
+
+static const struct {
+	const char		*name;		/* in lower case, upper case works too */
+	enum function_list	function;
+} functions[] = {
+	{ "sqrt", SQRT_FUNCTION },
+	{ "cbrt", CBRT_FUNCTION },
+	{ "abs", ABS_FUNCTION },
+	{ "exp", EXP_FUNCTION },
+	{ "ln", LN_FUNCTION }
+};
+
+/*
+ * Return the function if the string starts with a function name directly followed by "(", otherwise 0.
+ */
+static int
+parse_function (const char *cp, int *lenp)
+{
+	int	i, len;
+
+	for (i = 0; i < ARR_CNT(functions); i++) {
+		len = strlen(functions[i].name);
+		if (strncasecmp(cp, functions[i].name, len) != 0)
+			continue;
+		if (cp[len] == '(') {
+			*lenp = len;
+			return functions[i].function;
+		}
+	}
+	return 0;
+}
+
+/*
+ * Append an operator and a constant operand to an expression while parsing.
+ */
+static void
+append_operation (token_type *equation, int *np, int level, int op, double d)
+{
+	equation[*np].level = level;
+	equation[*np].kind = OPERATOR;
+	equation[*np].token.operatr = op;
+	(*np)++;
+	equation[*np].level = level;
+	equation[*np].kind = CONSTANT;
+	equation[*np].token.constant = d;
+	(*np)++;
+}
+
 /*
  * Return true if character is a valid starting variable character.
  */
@@ -240,8 +296,9 @@ parse_section (
     int allow_space		/* if false, any space characters terminate parsing */
 )
 {
-	int		i;
-	int		n = 0, old_n;		/* position in equation[] */
+	int		i, len;
+	int		n = 0;			/* position in equation[] */
+	int		old_n;
 	int		cur_level = 1;		/* current level of parentheses */
 	int		operand = false;	/* flip-flop between operand and operator */
 	char		*cp_start, *cp1;
@@ -249,6 +306,9 @@ parse_section (
 	int		abs_count = 0;
 	int		abs_array[10];
 	char		*number_end = NULL;	/* end of the last number parsed */
+	int		func_count = 0;		/* number of functions that are open, */
+	int		func_level[50];		/* the level of their arguments, */
+	int		func_array[50];		/* and what they are */
 
 	if (cp == NULL)
 		return(NULL);
@@ -276,8 +336,33 @@ parse_section (
 			continue;
 		case ')':
 		case '}':
+			if (func_count > 0 && cur_level == func_level[func_count-1] && *cp == ')') {
+				if (!operand) {
+					goto syntax_error;
+				}
+				cur_level -= 3;
+				switch (func_array[--func_count]) {
+				case SQRT_FUNCTION:
+					append_operation(equation, &n, cur_level + 1, POWER, 0.5);
+					break;
+				case CBRT_FUNCTION:
+					append_operation(equation, &n, cur_level + 1, POWER, 1.0);
+					equation[n-1].level++;
+					append_operation(equation, &n, cur_level + 2, DIVIDE, 3.0);
+					break;
+				case ABS_FUNCTION:
+					append_operation(equation, &n, cur_level + 2, POWER, 2.0);
+					append_operation(equation, &n, cur_level + 1, POWER, 0.5);
+					break;
+				case LN_FUNCTION:
+					append_operation(equation, &n, cur_level + 1, LOGARITHM, 1.0);
+					break;
+				}
+				continue;
+			}
 			cur_level--;
-			if (cur_level <= 0 || (abs_count > 0 && cur_level < abs_array[abs_count-1])) {
+			if (cur_level <= 0 || (abs_count > 0 && cur_level < abs_array[abs_count-1])
+			    || (func_count > 0 && cur_level < func_level[func_count-1])) {
 				put_up_arrow(cp - cp_start, _("Unmatched parenthesis: too many )"));
 				return(NULL);
 			}
@@ -547,6 +632,29 @@ parse_power:
 				equation[n].token.operatr = TIMES;
 				n++;
 			}
+			i = parse_function(cp, &len);
+			if (i) {
+				if (func_count >= ARR_CNT(func_array)) {
+					error(_("Too many nested functions."));
+					return(NULL);
+				}
+				if (i == EXP_FUNCTION) {	/* e^(x) */
+					equation[n].level = cur_level + 1;
+					equation[n].kind = VARIABLE;
+					equation[n].token.variable = V_E;
+					n++;
+					equation[n].level = cur_level + 1;
+					equation[n].kind = OPERATOR;
+					equation[n].token.operatr = POWER;
+					n++;
+				}
+				cur_level += 3;
+				func_level[func_count] = cur_level;
+				func_array[func_count++] = i;
+				cp += len;		/* skip the name and the parenthesis */
+				operand = false;	/* the argument is next */
+				break;
+			}
 			cp1 = cp;
 			if (strncasecmp(cp, "inf", strlen("inf")) == 0
 			    && !isvarchar(cp[strlen("inf")])) {
@@ -566,11 +674,11 @@ parse_power:
 				}
 			}
 			if (*cp == '(') {
-/* Named functions currently not implemented, except when using m4. */
+/* Other named functions are not implemented, except when using m4. */
 #if	LIBRARY
 				put_up_arrow(cp1 - cp_start, _("Unknown function."));
 #else
-				put_up_arrow(cp1 - cp_start, _("Unknown function; try using rmath, which allows basic functions."));
+				put_up_arrow(cp1 - cp_start, _("Unknown function; try using rmath, which allows more functions."));
 #endif
 				return(NULL);
 			}
@@ -995,7 +1103,7 @@ subst_constants (token_type *equation, int *np)
  * Return length of src.
  */
 int
-my_strlcpy (char *dest, char *src, int n)
+my_strlcpy (char *dest, const char *src, int n)
 {
 	int	len, len_src;
 

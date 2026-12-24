@@ -103,6 +103,7 @@ typedef union {
 #define IDIVIDE		7	/* a // b */
 #define	POWER		8	/* a ^ b */
 #define	FACTORIAL	9	/* a! */
+#define	LOGARITHM	10	/* ln(a), stored like a!, with an unused second operand of 1 */
 } storage_type;
 
 typedef	struct {		/* storage structure for each token in an expression */
