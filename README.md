@@ -4,7 +4,7 @@
 that hands you its solutions as compilable C code.**
 
 > **This branch, `17`, is version 17. It keeps the library interface around
-> `matho_process()` and only gets bug fixes.** New development is version 2.0.0
+> `matho_process()` and only gets bug fixes.** New development is version 18
 > in the branch [`master`](https://github.com/Captain-Dirk/mathomatic/tree/master).
 > Its library has a new call interface that is totally incompatible with this
 > one: programs written for version 17 neither compile nor run with it.

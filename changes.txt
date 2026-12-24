@@ -556,5 +556,5 @@ CHANGES MADE TO MATHOMATIC 17.0.0 TO BRING IT UP TO VERSION 17.0.1:
 Mathomatic version 17.0.1.
 
 This is the last version with the library interface around matho_process().
-New development is in the branch "master", which starts with version 2.0.0 and
+New development is in the branch "master", which starts with version 18.0.0 and
 has a different, incompatible library interface. Here only bugs are fixed.
