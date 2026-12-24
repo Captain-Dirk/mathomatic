@@ -8,7 +8,7 @@ that hands you its solutions as compilable C code.**
 > old interface is left: programs written for `matho_process()` neither compile
 > nor run with it and [have to be rewritten](#coming-from-version-17). Version 17
 > stays available in the branch
-> [`master`](https://github.com/Captain-Dirk/mathomatic/tree/master) and gets bug
+> [`1.7`](https://github.com/Captain-Dirk/mathomatic/tree/1.7) and gets bug
 > fixes there. The version numbers start again: 2.0.0 is newer than 17.
 
 Mathomatic was written by George Gesslein II between 1987 and 2012 and
