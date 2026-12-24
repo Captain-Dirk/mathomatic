@@ -482,6 +482,11 @@ main(void)
 		expect_values(signs[i], 5.0);
 	expect("Y=A^2.5+S", "A", "(Y - S)^(2/5)");
 
+	/* one side is zero */
+	expect("X^2-2=0", "X", "2^(1/2); -1*(2^(1/2))");
+	expect("exp(X)-2=0", "X", "0.6931471805599453");
+	expect("0=normcdf(X)-1/3", "X", "norminv(1/3)");
+
 	/* the variable is in several exponents or logarithms */
 	expect("A*exp(K*X)=B*exp(L*X)", "X", "ln(B/A)/(K - L)");
 	expect("Y=(exp(X)-exp(-X))/2", "X", "ln(Y + ((Y^2 + 1)^(1/2)))");

@@ -609,3 +609,6 @@ CHANGES MADE TO MATHOMATIC 18.0.0 SINCE THEN:
            solved if they are quadratic in some power, or can be combined,
            like y = e^(2*x)+e^x, a*e^(k*x) = b*e^(l*x), y = (e^x-e^-x)/2,
            or y = ln(x)+ln(x+a).
+
+           The library solves equations with 0 on one side, like x^2-2 = 0,
+           and marks more roots that are only valid for some values.

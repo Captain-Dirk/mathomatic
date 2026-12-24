@@ -2274,6 +2274,24 @@ eval_difference (int en, approx_type d, var_value_type *values, int n_values, do
 }
 
 /*
+ * Return true if the difference of both sides of an equation is about the same at four points near to
+ * a root, two on each side, and that isn't zero. Then the root is wrong, although the difference
+ * can't be calculated there, like that of 1/cos(x)+tan(x) = 1 at x = -pi/2.
+ */
+static int
+has_limit (approx_type nearby[2][2], double size)
+{
+	double	limit = nearby[0][0].value;
+	int	i;
+
+	for (i = 0; i < 4; i++) {
+		if (!(fabs(nearby[i/2][i%2].value - limit) + 100.0 * nearby[i/2][i%2].error <= .01 * fabs(limit)))
+			return false;		/* also if it isn't a number */
+	}
+	return fabs(limit) > 1.0e-3 * size;
+}
+
+/*
  * Test if a number solves an equation, given the values of all other variables.
  *
  * Returns one of the ROOT_* values above.
@@ -2281,8 +2299,8 @@ eval_difference (int en, approx_type d, var_value_type *values, int n_values, do
 static int
 test_root (int en, approx_type root, var_value_type *values, int n_values)
 {
-	approx_type	diff, near_root, near_diff[2];
-	double		size, ratio;
+	approx_type	diff, near_root, nearby[2][2], *near_diff;
+	double		size, sizes[2], ratio;
 	int		i, j;
 	int		result = ROOT_UNKNOWN, real = false, inexact, r;
 
@@ -2301,17 +2319,25 @@ test_root (int en, approx_type root, var_value_type *values, int n_values)
 	inexact = false;		/* remove_false_roots() is better off with a guess, it needs many failures */
 #endif
 /* Something like 0/0.  See if the difference goes to zero when approaching the root from each side: */
-	for (i = -1; i <= 1; i += 2) {
+	for (i = 0; i < 2; i++) {
 		for (j = 0; j < 2; j++) {
-			near_root.value = root.value + i * (j ? 1.0e-7 : 1.0e-5) * max(fabs(root.value), 1.0e-3);
+			near_root.value = root.value + (i ? 1 : -1) * (j ? 1.0e-7 : 1.0e-5) * max(fabs(root.value), 1.0e-3);
 			near_root.error = 0.0;
-			near_diff[j] = eval_difference(en, near_root, values, n_values, &size);
+			nearby[i][j] = eval_difference(en, near_root, values, n_values, &sizes[i]);
 		}
+	}
+	if (inexact && root.error <= 1.0e-7 * max(fabs(root.value), 1.0e-3) && has_limit(nearby, .5 * (sizes[0] + sizes[1])))
+		return ROOT_FAILS;
+	for (i = 0; i < 2; i++) {
+		near_diff = nearby[i];
+		size = sizes[i];
 		if (!isfinite(near_diff[0].value) || !isfinite(near_diff[1].value))
 			continue;
 		real = true;
 		ratio = fabs(near_diff[1].value) / fabs(near_diff[0].value);
-		if (ratio < .2 && fabs(near_diff[1].value) <= 1.0e-3 * size)
+/* If one side is zero, the size of both is no measure. Then it has to be a lot closer to zero at the root. */
+		if (ratio < .2 && (fabs(near_diff[1].value) <= 1.0e-3 * size
+		    || (fabs(diff.value) <= 8.0 * diff.error && diff.error <= 1.0e-3 * fabs(near_diff[1].value))))
 			r = ROOT_LIKELY;
 		else if (ratio > .5 && !inexact && (root.error == 0.0 || fabs(root.value) > root.error)
 		    && fabs(near_diff[1].value) > 100.0 * near_diff[1].error
