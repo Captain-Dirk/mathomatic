@@ -223,9 +223,8 @@ and type "mathomatic" at the shell prompt (without double quotes).
 If m4 (macro) Mathomatic was installed, you may type "rmath" instead, to
 use Mathomatic with input of functions like <tt>sin(x)</tt> and <tt>sqrt(x)</tt>
 allowed and automatically expanded to equivalent algebraic expressions.
-Logarithm function input is currently not available,
-because the logarithm function has not yet been implemented
-in the Mathomatic symbolic math engine.
+The functions <tt>sqrt(x)</tt>, <tt>cbrt(x)</tt>, <tt>abs(x)</tt>, <tt>exp(x)</tt>,
+and the natural logarithm <tt>ln(x)</tt> are available without m4.
 <p>
 If you are wondering what to try first in Mathomatic,
 type "help examples" at the Mathomatic prompt.
@@ -665,6 +664,13 @@ The absolute value operation <b>|x|</b> results in a positive value for any <b>x
 that is, if -1 is a factor, it is removed.
 With Mathomatic, if <b>x</b> is imaginary, you may get an unwanted imaginary result,
 but it will be positive!
+<p>
+The following functions are built in: <b>ln(x)</b> is the natural logarithm,
+<b>exp(x)</b> is converted to <b>e^x</b>, <b>sqrt(x)</b> to <b>x^(1/2)</b>,
+<b>cbrt(x)</b> to <b>x^(1/3)</b>, and <b>abs(x)</b> is the same as <b>|x|</b>.
+The parenthesis must follow the name immediately.
+Logarithms are simplified, solved, and differentiated; variables in an exponent are solved for by using them.
+To get the logarithm to another base, divide by the logarithm of that base, like <b>ln(x)/ln(10)</b>.
 
 <a name="order"></a>
 <h4>Order of Operations example</h4>

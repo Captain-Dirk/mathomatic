@@ -1,0 +1,176 @@
+.TH mathomatic 3 "23 December 2026" "Mathomatic" "Symbolic Math Library"
+.SH NAME
+mathomatic \- solve relations between real variables
+.SH SYNOPSIS
+.nf
+.B #include <mathomatic.h>
+.PP
+.BI "matho_relation *matho_relation_new(const char *" text ", const char *const *" variables ", matho_error *" error );
+.BI "void matho_relation_free(matho_relation *" relation );
+.BI "int matho_variable_count(const matho_relation *" relation );
+.BI "const char *matho_variable_name(const matho_relation *" relation ", int " variable );
+.BI "int matho_variable_used(const matho_relation *" relation ", int " variable );
+.PP
+.BI "const matho_expression *matho_solve(matho_relation *" relation ", int " variable ", matho_error *" error );
+.BI "const matho_expression *matho_next(const matho_expression *" root );
+.BI "int matho_conditional(const matho_expression *" root );
+.BI "const matho_expression *matho_residual(matho_relation *" relation ", matho_error *" error );
+.BI "const matho_expression *matho_derivative(const matho_expression *" expression ", int " variable ", matho_error *" error );
+.PP
+.BI "const char *matho_text(const matho_expression *" expression );
+.BI "const char *matho_code(const matho_expression *" expression ", matho_language " language ,
+.BI "                       const char *const *" names ", matho_error *" error );
+.BI "double matho_value(const matho_expression *" expression ", const double *" values );
+.PP
+.BI "unsigned long matho_limit(unsigned long " limit );
+.B void matho_abort(void);
+.B const char *matho_version(void);
+.B void matho_cleanup(void);
+.PP
+Link with \fI\-lmathomatic \-lm\fP.
+.fi
+.SH DESCRIPTION
+This library reads a relation like \(lqF = S*exp(R*T)\(rq and solves it for any of its variables.
+The solutions can be converted to text or to source code, or calculated.
+.PP
+It writes nothing to any file, installs no signal handlers, and works the same in any locale.
+.SS Relations
+.B matho_relation_new()
+reads a relation.
+Known are the operators + \- * / ^ (or **), // (truncating division), % (modulus), ! and |x|,
+the functions sqrt, cbrt, abs, exp and ln, and the constants e and pi.
+.PP
+.I variables
+is a NULL terminated list of all names that may be used.
+Any other name is an error, with its position in the text.
+Without a list, all names in the text are variables, numbered in the order they appear.
+Everywhere else variables are given by their number, starting with 0.
+Upper and lower case differ in the names of variables.
+.PP
+.B matho_relation_free()
+frees the relation and all expressions made from it.
+Expressions are never freed separately, and stay valid until then.
+.SS Solutions
+.B matho_solve()
+returns the first solution (root) for a variable,
+.B matho_next()
+the next one, or NULL if there are no more.
+All roots are real and don't contain the variable.
+They were checked numerically at many points, with rounding errors in mind.
+The first one is the one that is right most often if all variables are positive.
+.PP
+.B matho_conditional()
+returns true if a root does not satisfy the relation for some values of the other variables,
+like X = Y^2 for Y = sqrt(X) with a negative Y.
+In this case, check that the residual is 0.
+.PP
+.B matho_residual()
+returns the left minus the right side of the relation, and
+.B matho_derivative()
+the derivative of any expression.
+Together they are what Newton's method needs if there is no formula for a variable.
+.SS Results
+.B matho_text()
+returns an expression as text that
+.B matho_relation_new()
+can read.
+.PP
+.B matho_code()
+returns it in the language MATHO_C (or C++), MATHO_JAVA or MATHO_PYTHON.
+.I names
+is what to call the variables there, like \(lqX[0]\(rq, or NULL for their own names.
+The string is valid until the next call for the same expression.
+.PP
+.B matho_value()
+calculates it.
+.I values
+are those of all variables of the relation, in the order of their numbers.
+The result is NaN if it is not a real number.
+.PP
+Cube roots and other odd roots of negative numbers are real.
+But even powers of these are calculated only for cube roots:
+x^(2/5) is NaN for a negative x, because it usually is the inverse of an even root.
+.SS Effort
+.B matho_limit()
+sets how much work a single call may do, and returns the previous limit. 0 is no limit.
+The unit is one expression element going through one simplification step,
+a million of them take less than a second, often much less. The default is 40 million.
+As this is not measured in time, the same input always has the same outcome.
+.PP
+.B matho_abort()
+makes the call in progress in another thread, or interrupted by a signal, return soon.
+.PP
+.B matho_version()
+returns the version and the source git hash if known.
+Use it in the keys of cached results.
+.PP
+.B matho_cleanup()
+frees the memory of the engine, which is allocated again when needed.
+.SH ERRORS
+Functions with an
+.I error
+argument return NULL if they fail, and set
+.IR error\->status ,
+.I error\->position
+(where in the text the error is, starting with 0, or \-1) and
+.IR error\->message .
+The argument may be NULL.
+.TP
+.B MATHO_SYNTAX
+The text is not a relation.
+.TP
+.B MATHO_UNKNOWN_VARIABLE
+The text has a variable that is not in the list.
+.TP
+.B MATHO_ANY_VALUE
+The relation holds for any value of the variable.
+.TP
+.B MATHO_NO_SOLUTION
+No value of the variable satisfies the relation.
+.TP
+.B MATHO_UNSOLVED
+No formula was found.
+.TP
+.B MATHO_LIMIT
+The effort limit was exceeded.
+.TP
+.B MATHO_ABORTED
+.B matho_abort()
+was called.
+.TP
+.B MATHO_TOO_LARGE
+The expressions got too large.
+.TP
+.B MATHO_NO_MEMORY
+Not enough memory.
+.TP
+.B MATHO_BAD_ARGUMENT
+Mistake in the calling program.
+.TP
+.B MATHO_INTERNAL
+Bug in the library.
+.SH THREADS
+There is one symbolic math engine per process.
+Functions with an
+.I error
+argument use it, so only one thread at a time may call one of these.
+The same applies to
+.B matho_limit()
+and
+.BR matho_cleanup() .
+All others may be called at any time.
+.SH EXAMPLE
+.nf
+const char *names[] = { "F", "S", "R", "T", NULL };
+matho_error error;
+matho_relation *relation = matho_relation_new("F = S*exp(R*T)", names, &error);
+const matho_expression *root;
+
+if (relation == NULL)
+    printf("%s\en", error.message);
+for (root = matho_solve(relation, 2, &error); root; root = matho_next(root))
+    printf("R = %s\en", matho_text(root));      /* R = ln(F/S)/T */
+matho_relation_free(relation);
+.fi
+.SH SEE ALSO
+.BR mathomatic (1)

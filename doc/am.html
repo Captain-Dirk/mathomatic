@@ -661,8 +661,9 @@ With "code integer", integer arithmetic is assumed,
 otherwise double precision floating point arithmetic is assumed.
 "code integer" is more generic and should work with any language.
 <p>
-To represent factorials, the user supplied function <code>factorial()</code> is called,
-since there is no equivalent function or operator in these languages.
+Factorials are calculated with the gamma function in C and Python floating point code.
+Otherwise the user supplied function <code>factorial()</code> is called,
+since there is no equivalent function or operator.
 <code>factorial()</code> functions for several languages are supplied in the
 directory <i>examples</i> in the Mathomatic source distribution.
 <p>
@@ -755,9 +756,7 @@ respect to each normal variable.
 Specifying the <b>order</b> allows you to repeatedly differentiate and simplify.
 The default is to differentiate once (<b>order</b>=1).
 <p>
-If differentiation fails, it is probably because symbolic logarithms are required.
-Symbolic logarithms are not implemented in Mathomatic, yet.
-Also, the factorial, modulus, and integral divide operators
+The factorial, modulus, and integral divide operators
 cannot be differentiated if they contain the specified <b>variable</b>.
 Because this command handles almost everything,
 a numerical differentiation command is not needed.

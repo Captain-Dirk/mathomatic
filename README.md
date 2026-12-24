@@ -3,11 +3,13 @@
 **A small, portable computer algebra system in plain C — and the rare one
 that hands you its solutions as compilable C code.**
 
-> **This branch, `master`, is version 17. It keeps the library interface around
-> `matho_process()` and only gets bug fixes.** New development is version 2.0.0
-> in the branch [`2.0`](https://github.com/Captain-Dirk/mathomatic/tree/2.0).
-> Its library has a new call interface that is totally incompatible with this
-> one: programs written for version 17 neither compile nor run with it.
+> **This is version 2.0.0. The call interface of its library is totally
+> incompatible with version 17 and everything before it.** No function of the
+> old interface is left: programs written for `matho_process()` neither compile
+> nor run with it and [have to be rewritten](#coming-from-version-17). Version 17
+> stays available in the branch
+> [`master`](https://github.com/Captain-Dirk/mathomatic/tree/master) and gets bug
+> fixes there. The version numbers start again: 2.0.0 is newer than 17.
 
 Mathomatic was written by George Gesslein II between 1987 and 2012 and
 released under the GNU LGPL. After the author's death the project site
@@ -16,9 +18,9 @@ vanished; his final release (16.0.5) is preserved unchanged in a read-only
 recommends forking — this repository is such a fork, and it aims beyond
 conservation at a new version. The symbolic math engine remains his work;
 on top of it this fork modernizes the sources (ANSI C prototypes, C++ and
-MSVC/MinGW compatibility, a shared-library build), extends the library API
-so that a host program can capture Mathomatic's output — in particular the
-generated C code — and improves the code generator so that the emitted C
+MSVC/MinGW compatibility, a shared-library build), replaces the library API
+by one made for embedding a solver into other programs, adds `ln` and `exp`,
+and improves the code generator so that the emitted C
 compiles as-is and matches the engine's semantics exactly (modulus modes,
 `sqrt`/`cbrt` and real roots of negative numbers, absolute values,
 factorials, expanded small powers).
@@ -29,8 +31,8 @@ Most computer algebra systems are big: a Lisp image (Maxima), a Python stack
 (SymPy), or a C++ library with bignum dependencies (GiNaC, SymEngine).
 Mathomatic is a single small C library with no dependencies beyond `libc`
 and `libm`, LGPL-licensed so it can be linked into closed-source software,
-and driven entirely by text strings: you pass in `"solve x"`, you get back
-the solution as a string.
+and driven entirely by text strings: you pass in a relation, you get back
+the solution for any of its variables as a string.
 
 Its distinguishing feature is the `code` command: any solved equation can be
 emitted as a ready-to-compile **C** (or Java or Python) statement. That
@@ -122,7 +124,7 @@ Mathomatic is deliberately small. Know what it does *not* do:
 - **Floating-point, not exact, arithmetic.** All numeric coefficients are
   IEEE doubles with epsilon-based rounding — not arbitrary-precision
   rationals. Results can carry round-off; it is not a bignum CAS.
-- **No transcendental functions in the engine.** There is no `log`, and no
+- **`ln` and `exp` are the only transcendental functions in the engine.** There is no
   native `sin`/`cos`/... . The interactive `rmath` wrapper preprocesses
   trig functions into complex exponentials with m4 macros (`m4/`), but that
   expansion is **not** available through the library API — a library caller
@@ -151,55 +153,76 @@ Mathomatic is deliberately small. Know what it does *not* do:
 Pick Mathomatic when you want the *smallest* embeddable engine that can
 take `"solve this for x"` at runtime and give back one line of C — and your
 math is algebraic, single-equation, and fine in double precision. Pick one
-of the others when you need exact arithmetic, transcendental functions, or
+of the others when you need exact arithmetic, trigonometric functions, or
 heavier symbolic machinery.
 
 ## The symbolic math library
 
-The library API (`lib/`) wraps the whole engine behind a handful of
-string-in/string-out calls, documented in section-3 man pages:
+The library (`lib/`) is a solver for relations between real variables, made to
+be embedded: read a relation, solve it for any of its variables, and get the
+roots as text, as source code, or as a number. It writes nothing to any file,
+installs no signal handlers, works the same in any locale, never exits, and
+the effort of each call is limited. The complete interface is described in
+[mathomatic.h](lib/mathomatic.h) and [mathomatic(3)](lib/mathomatic.3):
 
 | Function | Purpose |
 |---|---|
-| `matho_init()` | one-time engine initialization — [matho_init(3)](lib/matho_init.3) |
-| `matho_parse(input, &output)` | enter an expression/equation into an equation space — [matho_parse(3)](lib/matho_parse.3) |
-| `matho_process(input, &output)` | run any command or input, as if typed at the prompt — [matho_process(3)](lib/matho_process.3) |
-| `matho_clear()` | erase all equation spaces (fast restart) — [matho_clear(3)](lib/matho_clear.3) |
-| `matho_outfile(fp)` | redirect side-channel output, returns previous stream — [matho_outfile(3)](lib/matho_outfile.3) |
-| `matho_limit(limit)` | limit the effort of each call, returns previous limit — [matho_limit(3)](lib/matho_limit.3) |
-| `matho_abort()` | abort the call in progress, from another thread — [matho_abort(3)](lib/matho_abort.3) |
-| `matho_current_eqn()` / `matho_result_eqn()` / `matho_warning()` | accessors for `cur_equation`, `result_en`, `warning_str` when using the shared library |
-| `free_mem()` | release everything (engine unusable until `matho_init()` again) |
+| `matho_relation_new(text, variables, &error)` | read a relation, optionally with a list of the variables that may be used |
+| `matho_variable_count()`, `matho_variable_name()`, `matho_variable_used()` | its variables, known by their number |
+| `matho_solve(relation, variable, &error)`, `matho_next(root)` | the real roots, each checked numerically |
+| `matho_conditional(root)` | whether a root is valid only for some values of the other variables |
+| `matho_residual()`, `matho_derivative()` | what Newton's method needs, if there is no formula |
+| `matho_text()`, `matho_code()`, `matho_value()` | an expression as text, as C, Java or Python code, or its value |
+| `matho_limit(limit)`, `matho_abort()` | limit the effort of each call, or abort it from another thread |
+| `matho_relation_free(relation)` | free the relation and everything made from it |
+| `matho_version()`, `matho_cleanup()` | version for cache keys; free the memory of the engine |
 
 ```c
 #include <stdio.h>
-#include <stdlib.h>
 #include "mathomatic.h"
 
 int main(void)
 {
-    char *output;
+    static const char *const names[] = { "F", "S", "R", "T", NULL };
+    matho_error error;
+    matho_relation *relation = matho_relation_new("F = S*exp(R*T)", names, &error);
+    const matho_expression *root;
 
-    if (!matho_init())
+    if (relation == NULL) {
+        printf("error at %d: %s\n", error.position, error.message);
         return 1;
-    matho_parse("y = a*x^2 + b*x + c", NULL);
-    if (matho_process("solve x", &output)) {
-        printf("%s\n", output);   /* solution, malloc()ed */
-        free(output);
-    } else {
-        printf("error: %s\n", output);   /* constant string, do not free */
     }
+    for (root = matho_solve(relation, 2, &error); root; root = matho_next(root))
+        printf("R = %s\n", matho_text(root));    /* R = ln(F/S)/T */
+    matho_relation_free(relation);
     return 0;
 }
 ```
 
-On success the result string is `malloc()`ed and must be freed; on failure
-a constant error message is returned instead. `matho_result_eqn()` tells
-you which equation space also holds the result, so follow-up commands
-(`simplify`, `code c`, ...) can target it.
+There is one engine per process: only one thread at a time may call functions
+with an `error` argument. Results can be used by any thread at any time.
+
+### Coming from version 17
+
+There is no compatibility layer. The two libraries have only the names
+`matho_version()`, `matho_limit()`, and `matho_abort()` in common. What a program
+did before, and what it does now:
+
+| Version 17 | Version 2.0.0 |
+|---|---|
+| `matho_init()`, `matho_clear()`, `free_mem()` | nothing to initialize; `matho_relation_free()`, and `matho_cleanup()` at the end |
+| `matho_parse("y = ...")` | `matho_relation_new("y = ...", names, &error)` |
+| `matho_process("solve verifiable x")` | `matho_solve(relation, x, &error)` |
+| one solution with `sign` variables | a list of roots, `matho_next(root)`, each marked if it is valid only for some values |
+| `matho_process("code c")` | `matho_code(root, MATHO_C, ...)` |
+| `matho_process("derivative x")` | `matho_derivative(root, x, &error)` |
+| the output string, `free()` | `matho_text(root)`, freed with the relation |
+| `matho_warning()`, error messages in the output string | `matho_error` with a status, a message, and a position |
+| `matho_outfile()` | the library writes nothing |
+| any other command | only in the interactive program |
 
 - **Static library:** `cd lib && make` builds `libmathomatic.a`, the
-  `testmain` exerciser, and installs headers + man pages via `make install`.
+  `testmain` exerciser, and installs the header and man page via `make install`.
 - **Shared library:** compile with `-DSHARED_LIB=1` (all sources compiled
   with `-DLIBRARY`; a unity build that `#include`s the `.c` files works
   well). `mathomatic.h` resolves symbol visibility automatically:
@@ -211,7 +234,7 @@ you which equation space also holds the result, so follow-up commands
 ```sh
 make            # the interactive program (add READLINE=1 for line editing)
 make test       # run the regression test suite — should end 100% correct
-cd lib && make  # the symbolic math library + man pages
+cd lib && make  # the symbolic math library
 ```
 
 Builds cleanly on Unix/Linux/macOS with gcc or clang, and — in this fork —
@@ -225,7 +248,7 @@ localization, ...).
 - [`doc/manual.html`](doc/manual.html) — user manual
 - [`doc/am.html`](doc/am.html) — complete command reference
 - [`doc/quickrefcard.html`](doc/quickrefcard.html) — printable quick reference
-- `mathomatic.1`, `rmath.1`, `lib/matho_*.3` — man pages
+- `mathomatic.1`, `rmath.1`, `lib/mathomatic.3` — man pages
 - `examples/`, `tests/` — annotated example scripts, doubling as the test suite
 - `tests/codegen_test.sh`, `tests/lib_test.sh` — tests of the generated code and of
   the library; the latter keeps a score of how many relations are solved correctly

@@ -322,4 +322,5 @@ Mathomatic, use the "version status" command.
   lib/mathomatic.h - include file for user programs
 
   lib/lib.c - commented Mathomatic symbolic math engine API
-  lib/testmain.c - test and example program main() to link with library
+  lib/testmain.c - test program main() to link with library
+  lib/example.c - short example of using the library

@@ -556,5 +556,40 @@ CHANGES MADE TO MATHOMATIC 17.0.0 TO BRING IT UP TO VERSION 17.0.1:
 Mathomatic version 17.0.1.
 
 This is the last version with the library interface around matho_process().
-New development is in the branch "2.0", which starts with version 2.0.0 and
-has a different, incompatible library interface. Here only bugs are fixed.
+It gets bug fixes in the branch "master".
+
+CHANGES MADE TO MATHOMATIC 17.0.1 TO BRING IT UP TO VERSION 2.0.0:
+
+12/24/26 - The library has a new call interface, which is totally incompatible
+           with all versions before. That's why the version numbers of this
+           branch start again with 2.0.0; it is newer than 17.0.1.
+
+           New functions ln(x), exp(x), sqrt(x), cbrt(x), and abs(x) in
+           expressions. exp(), sqrt(), cbrt(), and abs() are converted to
+           powers, the natural logarithm ln() is new. It is simplified,
+           solved, and differentiated, and "solve" can solve for a variable
+           in an exponent. "code" emits log() and exp().
+
+           Symbolic Math Library:
+           New interface, see "lib/mathomatic.h" and "lib/mathomatic.3".
+           Programs have to be adapted: there are relations, variables, and
+           expressions now, instead of commands and equation numbers.
+           matho_process(), matho_parse(), matho_init(), matho_clear(),
+           matho_outfile(), matho_current_eqn(), matho_result_eqn(),
+           matho_warning(), and all global variables are gone.
+           The library does no input or output at all, and the commands are
+           not part of it any more.
+           All real roots are returned separately, instead of an expression
+           with "sign" variables. Each root is checked numerically, roots
+           that are not valid for all values are marked as conditional.
+           Solving is tried in different ways, and the best result used.
+           matho_residual(), matho_derivative(), and matho_value() allow
+           finding a value numerically if there is no formula for it.
+           Simplified solutions and derivatives are compared numerically with
+           the original, also with negative values. If they differ, for
+           example after splitting (a*b)^.5, the expression is simplified
+           less.
+           Text that is not completely understood is an error, with its
+           position.
+
+Mathomatic version 2.0.0.
