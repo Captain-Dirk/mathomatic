@@ -363,6 +363,8 @@ no_simp:
 				case DIVIDE:
 				case POWER:
 				case LOGARITHM:
+				case NORMCDF:
+				case NORMINV:
 					b1 = trhs;
 					op = PLUS;
 					for (p1 = b1; p1 < ep; p1++)
@@ -1266,6 +1268,8 @@ g_of_f (
 	case POWER:
 	case MODULUS:
 	case LOGARITHM:
+	case NORMCDF:
+	case NORMINV:
 		break;
 	default:
 		return false;
@@ -1275,6 +1279,8 @@ g_of_f (
 			switch (p1->token.operatr) {
 			case FACTORIAL:
 			case LOGARITHM:
+			case NORMCDF:
+			case NORMINV:
 				op = PLUS;
 				continue;
 			case MODULUS:
@@ -1285,6 +1291,24 @@ g_of_f (
 		}
 	}
 	operandn = p1 - operandp;
+	if (op == NORMCDF || op == NORMINV) {
+		debug_string(1, _("Applying the inverse function to both equation sides:"));
+		if (*side2np + 2 > n_tokens) {
+			error_huge();
+		}
+		for (p2 = side2p; p2 < &side2p[*side2np]; p2++) {
+			p2->level++;
+		}
+		p2->level = 1;
+		p2->kind = OPERATOR;
+		p2->token.operatr = (op == NORMCDF) ? NORMINV : NORMCDF;
+		p2++;
+		*p2 = one_token;
+		p2->level = 1;
+		*side2np += 2;
+		*side1np = (operandp - 1) - side1p;
+		return true;
+	}
 	if (op == LOGARITHM) {
 		debug_string(1, _("Raising e to the power of both equation sides:"));
 		if (*side2np + 2 > n_tokens) {
@@ -1670,6 +1694,21 @@ eval_operator (approx_type a, int op, approx_type b)
 			r.value = log(a.value);
 			if (a.value > a.error)
 				r.error = a.error / (a.value - a.error);
+		}
+		break;
+	case NORMCDF:
+		r.value = normal_below(a.value);
+		d = max(fabs(a.value) - a.error, 0.0);		/* where the density is largest */
+		r.error = a.error * exp(-0.5 * d * d) * 0.3989422804014327;
+		break;
+	case NORMINV:
+		if (a.value > 0.0 && a.value < 1.0) {
+			r.value = normal_inverse(a.value);
+			d = min(a.value, 1.0 - a.value);
+			if (d > 2.0 * a.error)			/* the density is at least halved there */
+				r.error = 2.0 * a.error * exp(0.5 * r.value * r.value) * 2.506628274631;
+		} else if (-a.value <= a.error && a.value - 1.0 <= a.error) {
+			r.value = 0.0;				/* too close to 0 or 1 to know it */
 		}
 		break;
 	}

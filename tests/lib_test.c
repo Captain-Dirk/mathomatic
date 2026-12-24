@@ -146,6 +146,98 @@ expect_value(const char *relation, const char *variable, const double *x, double
 	matho_relation_free(r);
 }
 
+/*
+ * The normal distribution, and what it is good for: Black's formula for the price of an option,
+ * all derivatives compared with their formulas, and the volatility from the price by iteration.
+ */
+static void
+test_normal_distribution(void)
+{
+	static const char	*names[] = { "C", "F", "K", "V", "T", "R", NULL };
+	static const double	pi = 3.14159265358979323846;
+	matho_error		error;
+	matho_relation		*r;
+	const matho_expression	*price, *delta, *vega, *gamma, *residual, *slope;
+	double			x[6], v, s, d1, d2, density, discount, worst = 0.0, vol_worst = 0.0, value;
+	int			i;
+
+	expect("P=normcdf(X)", "X", "norminv(P)");
+	expect("X=2*norminv(P)", "P", "normcdf(X/2)");
+	expect("V=M-S*norminv(A)", "A", "normcdf((M - V)/S)");
+	expect("Y=norminv(normcdf(X+A))", "X", "Y - A");
+	expect("Y=normcdf(X-B)+normcdf(B-X)", "Y", "1");
+	expect("Y=normcdf(0)+norminv(1/2)", "Y", "1/2");
+	expect("Y=erf(X)", "X", "norminv((1 + Y)/2)/(2^(1/2))");
+	expect("Y=erf(X)+erfc(X)", "Y", "1");
+	expect("C-P=D*(F*normcdf(X)-K*normcdf(Y))-D*(K*normcdf(-Y)-F*normcdf(-X))", "C", "(D*(F - K)) + P");
+	expect("E=normcdf(ln(F/K)/S+S/2)", "K", "F/(e^((norminv(E) - (S/2))*S))");
+	expect("Y=normcdf*X", "normcdf", "Y/X");
+	expect_status("P=normcdf(X)+X", "X", MATHO_UNSOLVED);
+	expect_status("P=normcdf()", "P", MATHO_SYNTAX);
+	expect_code("Y=normcdf(X)", "Y", MATHO_C, "(0.5*erfc(-0.70710678118654752*X))");
+	expect_code("Y=normcdf(X)", "X", MATHO_C, "norminv(Y)");
+	expect_code("Y=normcdf(X)", "X", MATHO_PYTHON, "statistics.NormalDist().inv_cdf(Y)");
+	r = matho_relation_new("Y=normcdf(X)", NULL, &error);
+	check("no normal distribution in Java", matho_code(matho_solve(r, 0, &error), MATHO_JAVA, NULL, &error) == NULL && error.status == MATHO_BAD_ARGUMENT);
+	matho_relation_free(r);
+	expect_derivative("Y=normcdf(A*X)", "X", "A/((2*(e^((A*X)^2))*pi)^(1/2))");
+	expect_derivative("Y=norminv(X)", "X", "(2*pi*(e^(norminv(X)^2)))^(1/2)");
+	expect_derivative("Y=erf(X)", "X", "2/((e^(X^2))*(pi^(1/2)))");
+	x[0] = 0.0;
+	x[1] = -10.0;
+	expect_value("Y=normcdf(X)", "Y", x, 7.619853024160526e-24);
+	x[1] = 0.975;
+	expect_value("Y=norminv(X)", "Y", x, 1.959963984540054);
+	x[1] = 1.0e-20;
+	expect_value("Y=norminv(X)", "Y", x, -9.262340089798408);
+	x[1] = 1.5;
+	expect_value("Y=norminv(X)", "Y", x, NAN);
+	x[1] = 0.5;
+	expect_value("Y=erf(X)", "Y", x, 0.5204998778130465);
+	expect_value("Y=normpdf(2*X)", "Y", x, 0.24197072451914337);
+	x[1] = 5.0;
+	expect_value("Y=erfc(X)", "Y", x, 1.5374597944280349e-12);
+
+	r = matho_relation_new("C = exp(-R*T)*(F*normcdf((ln(F/K)+V^2*T/2)/(V*T^.5)) - K*normcdf((ln(F/K)-V^2*T/2)/(V*T^.5)))", names, &error);
+	price = matho_solve(r, 0, &error);
+	delta = matho_derivative(price, 1, &error);
+	vega = matho_derivative(price, 3, &error);
+	gamma = matho_derivative(delta, 1, &error);
+	residual = matho_residual(r, &error);
+	slope = matho_derivative(residual, 3, &error);
+	check("option price is not solved for the volatility", matho_solve(r, 3, &error) == NULL && error.status == MATHO_UNSOLVED);
+	x[1] = 100.0;
+	x[4] = 0.5;
+	x[5] = 0.03;
+	for (x[2] = 80.0; x[2] <= 125.0; x[2] += 5.0) {
+		for (v = 0.15; v < 0.9; v += 0.1) {
+			s = v * sqrt(x[4]);
+			d1 = log(x[1] / x[2]) / s + s / 2.0;
+			d2 = d1 - s;
+			discount = exp(-x[5] * x[4]);
+			density = exp(-d1 * d1 / 2.0) / sqrt(2.0 * pi);
+			x[3] = v;
+			x[0] = discount * (x[1] * 0.5 * erfc(-d1 / sqrt(2.0)) - x[2] * 0.5 * erfc(-d2 / sqrt(2.0)));
+			worst = fmax(worst, fabs(matho_value(price, x) - x[0]) / x[1]);
+			worst = fmax(worst, fabs(matho_value(delta, x) - discount * 0.5 * erfc(-d1 / sqrt(2.0))));
+			worst = fmax(worst, fabs(matho_value(vega, x) - discount * x[1] * density * sqrt(x[4])) / x[1]);
+			worst = fmax(worst, fabs(matho_value(gamma, x) - discount * density / (x[1] * s)) * x[1]);
+			x[3] = 0.4;
+			for (i = 0; i < 50; i++) {
+				value = matho_value(residual, x) / matho_value(slope, x);
+				x[3] = fmax(x[3] - value, x[3] / 4.0);
+				if (fabs(value) < 1.0e-14)
+					break;
+			}
+			vol_worst = fmax(vol_worst, fabs(x[3] - v));
+		}
+	}
+	snprintf(result, sizeof(result), "%g and %g", worst, vol_worst);
+	check("option price, delta, vega, and gamma", worst < 1.0e-13);
+	check("volatility from the option price by iteration", vol_worst < 1.0e-10);
+	matho_relation_free(r);
+}
+
 /* Check that all roots are marked as conditional. */
 static void
 expect_conditional(const char *relation, const char *variable)
@@ -378,6 +470,8 @@ main(void)
 	expect_derivative("Y=(A*B)^.5*X", "X", "(A*B)^(1/2)");
 	solve("Y=ln(B-2)/(D-D)^-1", "B");
 	check("no NaN in results", strstr(result, "nan") == NULL);
+
+	test_normal_distribution();
 
 	/* the sign of a root is easily lost if factors are negative */
 	for (i = 0; signs[i]; i++)

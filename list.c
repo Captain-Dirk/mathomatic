@@ -636,8 +636,14 @@ function_name (token_type *p1, int n, int i, int level)
 {
 	for (i++; i < n && p1[i].level >= level; i += 2) {
 		if (p1[i].level == level) {
-			if (p1[i].token.operatr == LOGARITHM)
+			switch (p1[i].token.operatr) {
+			case LOGARITHM:
 				return "ln";
+			case NORMCDF:
+				return "normcdf";
+			case NORMINV:
+				return "norminv";
+			}
 			break;
 		}
 	}
@@ -652,7 +658,7 @@ static int
 negative_constant (token_type *p1, int n, int i)
 {
 	return (p1[i].token.constant < 0.0
-	    && !(i + 1 < n && p1[i+1].level == p1[i].level && p1[i+1].token.operatr == LOGARITHM));
+	    && !(i + 1 < n && p1[i+1].level == p1[i].level && IS_FUNCTION(p1[i+1].token.operatr)));
 }
 
 /*
@@ -666,7 +672,7 @@ logarithm_operand (token_type *p1, int n, int i, int level)
 {
 	for (i |= 1; i < n && p1[i].level >= level; i += 2)
 		;
-	if (i >= n || p1[i].level != level - 1 || p1[i].token.operatr != LOGARITHM)
+	if (i >= n || p1[i].level != level - 1 || !IS_FUNCTION(p1[i].token.operatr))
 		return 0;
 	for (i -= 2; i > 0 && p1[i].level >= level; i -= 2) {
 		if (p1[i].level == level)
@@ -765,7 +771,7 @@ list_string_sub (
 			if (j > 0) {
 				op = logarithm_operand(p1, n, i, cur_level);
 				cur_level--;
-				if (op && op != LOGARITHM)
+				if (op && !IS_FUNCTION(op))
 					continue;
 				APPEND(")");
 				if (cflag)
@@ -773,10 +779,14 @@ list_string_sub (
 			} else {
 				cur_level++;
 				op = logarithm_operand(p1, n, i, cur_level);
-				if (op && op != LOGARITHM)
+				if (op && !IS_FUNCTION(op))
 					continue;
 				if (*function_name(p1, n, i, cur_level)) {
-					APPEND((export_flag == 1 || export_flag == 3) ? "log" : "ln");	/* Maxima and gnuplot say log */
+					const char	*name = function_name(p1, n, i, cur_level);
+
+					if ((export_flag == 1 || export_flag == 3) && strcmp(name, "ln") == 0)
+						name = "log";	/* Maxima and gnuplot say log */
+					APPEND(name);
 				}
 				if (cflag)
 					set_color(cur_level-min1);
@@ -864,6 +874,8 @@ list_string_sub (
 				i++;
 				break;
 			case LOGARITHM:		/* the name is in front of the parentheses */
+			case NORMCDF:
+			case NORMINV:
 				cp = "";
 				i++;
 				break;
@@ -1316,6 +1328,29 @@ list_code (
 						case LOGARITHM:
 							APPEND(language == C ? "log" : language == JAVA ? "Math.log" : "math.log");
 							break;
+						case NORMCDF: {
+/* This form is exact for large negative numbers, too. */
+							char	*u_string, *composed;
+							size_t	size;
+
+							u_string = code_span_string(&equation[i], i2 - i, language, int_flag);
+							if (u_string) {
+								size = strlen(u_string) + 64;
+								composed = code_alloc(size);
+								if (composed) {
+									snprintf(composed, size, "(0.5*%s(-0.70710678118654752*%s))",
+									    language == PYTHON ? "math.erfc" : "erfc", u_string);
+									APPEND(composed);
+									free(composed);
+									compose_end = i2 + 2;
+								}
+								free(u_string);
+							}
+							break;
+						}
+						case NORMINV:
+							APPEND(language == PYTHON ? "statistics.NormalDist().inv_cdf" : "norminv");
+							break;
 						case IDIVIDE:
 /* Integer division truncates; the "/" operator of floating point operands doesn't. */
 							if (int_flag)
@@ -1511,6 +1546,8 @@ list_code (
 				break;
 			case FACTORIAL:
 			case LOGARITHM:
+			case NORMCDF:
+			case NORMINV:
 				cp = "";
 				i++;
 				break;
@@ -1877,7 +1914,7 @@ check_again:
 			if (j > 0) {
 				op = logarithm_operand(p1, n, i, cur_level);
 				cur_level--;
-				if (op && op != LOGARITHM)
+				if (op && !IS_FUNCTION(op))
 					continue;
 				len++;
 				if (oflag) {
@@ -1888,7 +1925,7 @@ check_again:
 			} else {
 				cur_level++;
 				op = logarithm_operand(p1, n, i, cur_level);
-				if (op && op != LOGARITHM)
+				if (op && !IS_FUNCTION(op))
 					continue;
 				len++;
 				len += strlen(function_name(p1, n, i, cur_level));
@@ -2069,6 +2106,8 @@ check_again:
 				i++;
 				break;
 			case LOGARITHM:		/* the name is in front of the parentheses */
+			case NORMCDF:
+			case NORMINV:
 				cp = "";
 				i++;
 				break;

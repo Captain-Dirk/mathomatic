@@ -104,6 +104,9 @@ typedef union {
 #define	POWER		8	/* a ^ b */
 #define	FACTORIAL	9	/* a! */
 #define	LOGARITHM	10	/* ln(a), stored like a!, with an unused second operand of 1 */
+#define	NORMCDF		11	/* normal distribution: the probability of a value below a, stored like ln(a) */
+#define	NORMINV		12	/* its inverse */
+#define	IS_FUNCTION(op)	((op) >= LOGARITHM)
 } storage_type;
 
 typedef	struct {		/* storage structure for each token in an expression */

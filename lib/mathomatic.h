@@ -68,7 +68,9 @@ typedef struct matho_expression matho_expression;	/* belongs to its relation, ne
  * Read a relation like "O = L1 - 2*L2 + L3".
  *
  * Known are the operators + - * / ^ (or **), // (truncating division), % (modulus), ! and |x|,
- * the functions sqrt, cbrt, abs, exp and ln, and the constants e and pi.
+ * the functions sqrt, cbrt, abs, exp, ln, normcdf, norminv, normpdf, erf and erfc, and the constants e and pi.
+ * normcdf(x) is the probability that a normally distributed number is below x, norminv() the inverse of that,
+ * and normpdf() the density. This, erf() and erfc() are converted, for example erf(x) to 2*normcdf(x*2^(1/2))-1.
  *
  * "variables" is a NULL terminated list with the names of all variables that may be used.
  * They have the numbers 0, 1, ... everywhere in this interface. Upper and lower case differ.
@@ -115,7 +117,9 @@ EXPORT const char *matho_text(const matho_expression *expression);
  * "names" is what to call the variables there, like { "X[0]", "X[1]" }, or NULL for their own names.
  * The string is valid until the next call of this function for the same expression.
  *
- * C needs math.h, and Python "import math". Java has no function for factorials, so these are an error there.
+ * C needs math.h, and Python "import math". Java has no function for factorials and the normal distribution,
+ * so these are an error there. If there is a norminv() in the expression, C needs a function "double norminv(double)",
+ * which is not in math.h, and Python "import statistics".
  * Where the result is not real, it is NaN in C and Java, but may be a complex number or an exception in Python.
  */
 EXPORT const char *matho_code(const matho_expression *expression, matho_language language,

@@ -168,6 +168,53 @@ d_recurse (token_type *equation, int *np, int loc, int level, long v)
 			equation[i].level++;
 		}
 		return(d_recurse(equation, np, loc, level + 1, v));
+	case NORMCDF:
+	case NORMINV:
+/* d(normcdf(u)) = (2*pi)^(-1/2)*e^(-u^2/2)*d(u), d(norminv(u)) = (2*pi)^(1/2)*e^(norminv(u)^2/2)*d(u). */
+		{
+			token_type	*p;
+			double		sign = (op == NORMCDF) ? -0.5 : 0.5;
+			int		deeper = (op == NORMCDF) ? 3 : 4;
+
+			n = oploc - loc;
+			if (*np + n + 24 > n_tokens) {
+				error_huge();
+			}
+			p = scratch;
+#define PUT_TOKEN(l, k, field, x)	(p->level = level + (l), p->kind = (k), p->token.field = (x), p++)
+			PUT_TOKEN(2, CONSTANT, constant, 2.0);
+			PUT_TOKEN(2, OPERATOR, operatr, TIMES);
+			PUT_TOKEN(2, VARIABLE, variable, V_PI);
+			PUT_TOKEN(1, OPERATOR, operatr, POWER);
+			PUT_TOKEN(1, CONSTANT, constant, sign);
+			PUT_TOKEN(0, OPERATOR, operatr, TIMES);
+			PUT_TOKEN(1, VARIABLE, variable, V_E);
+			PUT_TOKEN(1, OPERATOR, operatr, POWER);
+			for (i = loc; i < oploc; i++) {
+				*p = equation[i];
+				p->level += deeper;
+				p++;
+			}
+			if (op == NORMINV) {
+				PUT_TOKEN(4, OPERATOR, operatr, NORMINV);
+				PUT_TOKEN(4, CONSTANT, constant, 1.0);
+			}
+			PUT_TOKEN(3, OPERATOR, operatr, POWER);
+			PUT_TOKEN(3, CONSTANT, constant, 2.0);
+			PUT_TOKEN(2, OPERATOR, operatr, TIMES);
+			PUT_TOKEN(2, CONSTANT, constant, sign);
+			PUT_TOKEN(0, OPERATOR, operatr, TIMES);
+#undef PUT_TOKEN
+			j = p - scratch;		/* the operand comes behind this, instead of the operator */
+			for (i = loc; i < oploc; i++) {
+				equation[i].level++;
+			}
+			blt(&equation[loc+j+n], &equation[endloc], (*np - endloc) * sizeof(token_type));
+			*np += j + n - (endloc - loc);
+			blt(&equation[loc+j], &equation[loc], n * sizeof(token_type));
+			blt(&equation[loc], scratch, j * sizeof(token_type));
+			return(d_recurse(equation, np, loc + j, level + 1, v));
+		}
 	default:
 /* Differentiate an unsupported operator. */
 /* This is possible if the expression doesn't contain the specified variable. */

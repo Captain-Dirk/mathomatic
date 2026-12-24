@@ -1149,7 +1149,9 @@ next_argument:
 			EP("    + add           - subtract or negate");
 			EP("    = equate      (denotes equivalence; lowest precedence)\n");
 
-			EP("Functions are ln(x), exp(x), sqrt(x), cbrt(x), and abs(x) or |x|.\n");
+			EP("Functions are ln(x), exp(x), sqrt(x), cbrt(x), and abs(x) or |x|.");
+			EP("Of the normal distribution: normcdf(x), its inverse norminv(x),");
+			EP("normpdf(x), erf(x), and erfc(x).\n");
 
 			SP("Multiple operators of the same precedence level are grouped left to right.");
 			SP("Parentheses are used to override operator precedence and group things together.");

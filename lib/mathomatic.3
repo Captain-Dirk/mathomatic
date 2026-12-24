@@ -38,7 +38,11 @@ It writes nothing to any file, installs no signal handlers, and works the same i
 .B matho_relation_new()
 reads a relation.
 Known are the operators + \- * / ^ (or **), // (truncating division), % (modulus), ! and |x|,
-the functions sqrt, cbrt, abs, exp and ln, and the constants e and pi.
+the functions sqrt, cbrt, abs, exp, ln, normcdf, norminv, normpdf, erf and erfc, and the constants e and pi.
+.PP
+normcdf(x) is the probability that a normally distributed number is below x,
+norminv() is the inverse of that, and normpdf() the density.
+The latter, erf() and erfc() are converted, for example erf(x) to 2*normcdf(x*2^(1/2))\-1.
 .PP
 .I variables
 is a NULL terminated list of all names that may be used.

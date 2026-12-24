@@ -19,7 +19,7 @@ recommends forking — this repository is such a fork, and it aims beyond
 conservation at a new version. The symbolic math engine remains his work;
 on top of it this fork modernizes the sources (ANSI C prototypes, C++ and
 MSVC/MinGW compatibility, a shared-library build), replaces the library API
-by one made for embedding a solver into other programs, adds `ln` and `exp`,
+by one made for embedding a solver into other programs, adds `ln`, `exp` and the normal distribution,
 and improves the code generator so that the emitted C
 compiles as-is and matches the engine's semantics exactly (modulus modes,
 `sqrt`/`cbrt` and real roots of negative numbers, absolute values,
@@ -124,8 +124,9 @@ Mathomatic is deliberately small. Know what it does *not* do:
 - **Floating-point, not exact, arithmetic.** All numeric coefficients are
   IEEE doubles with epsilon-based rounding — not arbitrary-precision
   rationals. Results can carry round-off; it is not a bignum CAS.
-- **`ln` and `exp` are the only transcendental functions in the engine.** There is no
-  native `sin`/`cos`/... . The interactive `rmath` wrapper preprocesses
+- **`ln`, `exp` and the normal distribution are the only transcendental functions
+  in the engine.** The latter is `normcdf` with its inverse `norminv` and density
+  `normpdf`, `erf` and `erfc` are converted to it. There is no native `sin`/`cos`/... . The interactive `rmath` wrapper preprocesses
   trig functions into complex exponentials with m4 macros (`m4/`), but that
   expansion is **not** available through the library API — a library caller
   must expand such input itself.

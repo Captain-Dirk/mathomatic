@@ -77,6 +77,15 @@ check "log() and exp() in C" '(log(x) + exp(a*x))' \
 check "log() and exp() in Python" '(math.log(x) + math.exp(a*x))' \
 	"`run 'y = ln(x)+exp(a*x)' 'code python'`"
 
+check "solve for a variable in the normal distribution" 'x = norminv(p) + b' \
+	"`line 'p = normcdf(x-b)' 'solve x' 'list'`"
+check "erf() and erfc()" 'y = 1' \
+	"`line 'y = erf(x)+erfc(x)' 'simplify'`"
+check "normal distribution in C" '((0.5*erfc(-0.70710678118654752*x)) + norminv(a*x))' \
+	"`run 'y = normcdf(x)+norminv(a*x)' 'code c'`"
+check "normal distribution in Python" '((0.5*math.erfc(-0.70710678118654752*x)) + statistics.NormalDist().inv_cdf(a*x))' \
+	"`run 'y = normcdf(x)+norminv(a*x)' 'code python'`"
+
 ## Textual checks of the emitted code.
 
 check "square strength reduction" '(x*x)' \

@@ -595,5 +595,12 @@ Mathomatic version 18.0.0.
 
 CHANGES MADE TO MATHOMATIC 18.0.0 SINCE THEN:
 
-12/24/26 - Fewer roots are marked as conditional that are valid everywhere:
+12/24/26 - New functions of the normal distribution: normcdf(x), its inverse
+           norminv(x), and the density normpdf(x), also erf(x) and erfc(x),
+           which are converted to normcdf(). They are simplified, solved,
+           and differentiated, so that relations with option prices, deltas,
+           or quantiles can be solved. "code" needs a function norminv()
+           for C, and there is none of them for Java.
+
+           Fewer roots are marked as conditional that are valid everywhere:
            a rounding error that is not known was taken for a difference.

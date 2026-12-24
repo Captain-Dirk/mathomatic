@@ -174,6 +174,60 @@ org_recurse (
 }
 
 /*
+ * Simplify norminv(normcdf(x)) and normcdf(norminv(x)) to x,
+ * and normcdf(-x) to 1-normcdf(x) if there is normcdf(x) as well.
+ *
+ * Return true if expression was modified.
+ */
+static int
+simp_normal (token_type *equation, int *np)
+{
+	int	i, j, k, n, start, start2, level, op, diff_sign;
+
+	for (i = 1; i < *np; i += 2) {
+		op = equation[i].token.operatr;
+		if (op != NORMCDF && op != NORMINV)
+			continue;
+		level = equation[i].level;
+		if (i >= 3 && equation[i-2].level == level + 1
+		    && equation[i-2].token.operatr == ((op == NORMCDF) ? NORMINV : NORMCDF)) {
+			blt(&equation[i-2], &equation[i+2], (*np - (i + 2)) * sizeof(token_type));
+			*np -= 4;
+			return true;
+		}
+		if (op != NORMCDF)
+			continue;
+		for (start = i - 1; start > 0 && equation[start-1].level > level; start--)
+			;
+		for (j = i + 2; j < *np; j += 2) {
+			if (equation[j].token.operatr != NORMCDF)
+				continue;
+			for (start2 = j - 1; start2 > 0 && equation[start2-1].level > equation[j].level; start2--)
+				;
+			if (start2 <= i || !se_compare(&equation[start], i - start, &equation[start2], j - start2, &diff_sign) || !diff_sign)
+				continue;
+			n = i - start;
+			if (*np + n + 4 > n_tokens)
+				error_huge();
+			k = equation[j].level;
+			blt(scratch, &equation[start], (i + 2 - start) * sizeof(token_type));
+			blt(&equation[start2+n+4], &equation[j+2], (*np - (j + 2)) * sizeof(token_type));
+			*np += (start2 + n + 4) - (j + 2);
+			equation[start2] = one_token;
+			equation[start2].level = k;
+			equation[start2+1].level = k;
+			equation[start2+1].kind = OPERATOR;
+			equation[start2+1].token.operatr = MINUS;
+			blt(&equation[start2+2], scratch, (n + 2) * sizeof(token_type));
+			for (n += 2; n > 0; n--)
+				equation[start2+1+n].level += k + 1 - level;
+			return true;
+		}
+	}
+	return false;
+}
+
+/*
  * Simplify ln(e^x) and e^ln(x) to x, and e^(k*ln(x)) to x^k.
  *
  * Return true if expression was modified.
@@ -305,7 +359,7 @@ elim_loop (
 				organize(equation, np);
 			} while (combine_constants(equation, np, true));
 		} while (elim_k(equation, np));
-	} while (simp_pp(equation, np) || simp_log(equation, np));
+	} while (simp_pp(equation, np) || simp_log(equation, np) || simp_normal(equation, np));
 	if (reorder(equation, np)) {
 		do {
 			organize(equation, np);
@@ -1546,6 +1600,16 @@ calc (
 		if (!(*k1p > 0.0) || (*k1p != 1.0 && !approximate_roots))
 			return false;
 		*k1p = log(*k1p);
+		break;
+	case NORMCDF:
+		if (*k1p != 0.0 && !approximate_roots)
+			return false;
+		*k1p = normal_below(*k1p);
+		break;
+	case NORMINV:
+		if (!(*k1p > 0.0 && *k1p < 1.0) || (*k1p != 0.5 && !approximate_roots))
+			return false;
+		*k1p = normal_inverse(*k1p);
 		break;
 	default:
 		return false;

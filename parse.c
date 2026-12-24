@@ -161,8 +161,16 @@ enum function_list {
 	CBRT_FUNCTION,
 	ABS_FUNCTION,
 	EXP_FUNCTION,
-	LN_FUNCTION
+	LN_FUNCTION,
+	NORMCDF_FUNCTION,
+	NORMINV_FUNCTION,
+/* The argument of the following functions is DEEP_LEVELS deep: */
+	NORMPDF_FUNCTION,
+	ERF_FUNCTION,
+	ERFC_FUNCTION
 };
+
+#define	DEEP_LEVELS	5	/* levels of parentheses around the argument, others have 3 */
 
 static const struct {
 	const char		*name;		/* in lower case, upper case works too */
@@ -172,7 +180,12 @@ static const struct {
 	{ "cbrt", CBRT_FUNCTION },
 	{ "abs", ABS_FUNCTION },
 	{ "exp", EXP_FUNCTION },
-	{ "ln", LN_FUNCTION }
+	{ "ln", LN_FUNCTION },
+	{ "normcdf", NORMCDF_FUNCTION },	/* of the normal distribution: the probability of a value below x, */
+	{ "norminv", NORMINV_FUNCTION },	/* the inverse of that, */
+	{ "normpdf", NORMPDF_FUNCTION },	/* and the density */
+	{ "erf", ERF_FUNCTION },
+	{ "erfc", ERFC_FUNCTION }
 };
 
 /*
@@ -223,6 +236,64 @@ append_operation (token_type *equation, int *np, int level, int op, double d)
 	equation[*np].kind = CONSTANT;
 	equation[*np].token.constant = d;
 	(*np)++;
+}
+
+/*
+ * Append the operations of a function to its argument while parsing.
+ * "level" is that of the function in the expression, at most 10 tokens are appended.
+ */
+static void
+append_function (token_type *equation, int *np, int level, int function)
+{
+	switch (function) {
+	case SQRT_FUNCTION:
+		append_operation(equation, np, level + 1, POWER, 0.5);
+		break;
+	case CBRT_FUNCTION:
+		append_operation(equation, np, level + 1, POWER, 1.0);
+		equation[*np-1].level++;
+		append_operation(equation, np, level + 2, DIVIDE, 3.0);
+		break;
+	case ABS_FUNCTION:
+		append_operation(equation, np, level + 2, POWER, 2.0);
+		append_operation(equation, np, level + 1, POWER, 0.5);
+		break;
+	case LN_FUNCTION:
+		append_operation(equation, np, level + 1, LOGARITHM, 1.0);
+		break;
+	case NORMCDF_FUNCTION:
+		append_operation(equation, np, level + 1, NORMCDF, 1.0);
+		break;
+	case NORMINV_FUNCTION:
+		append_operation(equation, np, level + 1, NORMINV, 1.0);
+		break;
+	case NORMPDF_FUNCTION:		/* e^(x^2*-1/2)*(2*pi)^(-1/2), e^ is there already */
+		append_operation(equation, np, level + 4, POWER, 2.0);
+		append_operation(equation, np, level + 3, TIMES, -0.5);
+		append_operation(equation, np, level + 1, TIMES, 2.0);
+		equation[*np-1].level = level + 3;
+		append_operation(equation, np, level + 3, TIMES, 0.0);
+		equation[*np-1].kind = VARIABLE;
+		equation[*np-1].token.variable = V_PI;
+		append_operation(equation, np, level + 2, POWER, -0.5);
+		break;
+	case ERF_FUNCTION:		/* normcdf(x*2^(1/2))*2-1 */
+		append_operation(equation, np, level + 4, TIMES, 2.0);
+		equation[*np-1].level++;
+		append_operation(equation, np, level + 5, POWER, 0.5);
+		append_operation(equation, np, level + 3, NORMCDF, 1.0);
+		append_operation(equation, np, level + 2, TIMES, 2.0);
+		append_operation(equation, np, level + 1, MINUS, 1.0);
+		break;
+	case ERFC_FUNCTION:		/* normcdf(x*-1*2^(1/2))*2, this is exact for large x */
+		append_operation(equation, np, level + 4, TIMES, -1.0);
+		append_operation(equation, np, level + 4, TIMES, 2.0);
+		equation[*np-1].level++;
+		append_operation(equation, np, level + 5, POWER, 0.5);
+		append_operation(equation, np, level + 3, NORMCDF, 1.0);
+		append_operation(equation, np, level + 1, TIMES, 2.0);
+		break;
+	}
 }
 
 /*
@@ -450,24 +521,9 @@ parse_section (
 				if (!operand) {
 					goto syntax_error;
 				}
-				cur_level -= 3;
-				switch (func_array[--func_count]) {
-				case SQRT_FUNCTION:
-					append_operation(equation, &n, cur_level + 1, POWER, 0.5);
-					break;
-				case CBRT_FUNCTION:
-					append_operation(equation, &n, cur_level + 1, POWER, 1.0);
-					equation[n-1].level++;
-					append_operation(equation, &n, cur_level + 2, DIVIDE, 3.0);
-					break;
-				case ABS_FUNCTION:
-					append_operation(equation, &n, cur_level + 2, POWER, 2.0);
-					append_operation(equation, &n, cur_level + 1, POWER, 0.5);
-					break;
-				case LN_FUNCTION:
-					append_operation(equation, &n, cur_level + 1, LOGARITHM, 1.0);
-					break;
-				}
+				func_count--;
+				cur_level -= (func_array[func_count] >= NORMPDF_FUNCTION) ? DEEP_LEVELS : 3;
+				append_function(equation, &n, cur_level, func_array[func_count]);
 				continue;
 			}
 			cur_level--;
@@ -752,17 +808,17 @@ parse_power:
 					error(_("Too many nested functions."));
 					return(NULL);
 				}
-				if (i == EXP_FUNCTION) {	/* e^(x) */
-					equation[n].level = cur_level + 1;
+				if (i == EXP_FUNCTION || i == NORMPDF_FUNCTION) {	/* e^(x) */
+					equation[n].level = cur_level + ((i == EXP_FUNCTION) ? 1 : 2);
 					equation[n].kind = VARIABLE;
 					equation[n].token.variable = V_E;
 					n++;
-					equation[n].level = cur_level + 1;
+					equation[n].level = equation[n-1].level;
 					equation[n].kind = OPERATOR;
 					equation[n].token.operatr = POWER;
 					n++;
 				}
-				cur_level += 3;
+				cur_level += (i >= NORMPDF_FUNCTION) ? DEEP_LEVELS : 3;
 				func_level[func_count] = cur_level;
 				func_array[func_count++] = i;
 				cp += len;		/* skip the name and the parenthesis */

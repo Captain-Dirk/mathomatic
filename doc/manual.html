@@ -224,7 +224,7 @@ If m4 (macro) Mathomatic was installed, you may type "rmath" instead, to
 use Mathomatic with input of functions like <tt>sin(x)</tt> and <tt>sqrt(x)</tt>
 allowed and automatically expanded to equivalent algebraic expressions.
 The functions <tt>sqrt(x)</tt>, <tt>cbrt(x)</tt>, <tt>abs(x)</tt>, <tt>exp(x)</tt>,
-and the natural logarithm <tt>ln(x)</tt> are available without m4.
+the natural logarithm <tt>ln(x)</tt>, and the normal distribution are available without m4.
 <p>
 If you are wondering what to try first in Mathomatic,
 type "help examples" at the Mathomatic prompt.
@@ -671,6 +671,12 @@ The following functions are built in: <b>ln(x)</b> is the natural logarithm,
 The parenthesis must follow the name immediately.
 Logarithms are simplified, solved, and differentiated; variables in an exponent are solved for by using them.
 To get the logarithm to another base, divide by the logarithm of that base, like <b>ln(x)/ln(10)</b>.
+<p>
+The normal distribution is built in, too: <b>normcdf(x)</b> is the probability of a value below <b>x</b>,
+and <b>norminv(x)</b> is the inverse of that. The density <b>normpdf(x)</b>
+is converted to a power of <b>e</b>, and <b>erf(x)</b> and <b>erfc(x)</b> to <b>normcdf()</b>.
+All of them can be solved and differentiated.
+The code for C needs a function <b>norminv()</b>, which is not in the standard library.
 
 <a name="order"></a>
 <h4>Order of Operations example</h4>

@@ -590,6 +590,8 @@ code_task (void *argument)
 	for (i = 1; language == JAVA && i < e->n_shown; i += 2) {
 		if (e->shown[i].token.operatr == FACTORIAL)
 			fail(MATHO_BAD_ARGUMENT, "Java has no function for factorials.");
+		if (e->shown[i].token.operatr == NORMCDF || e->shown[i].token.operatr == NORMINV)
+			fail(MATHO_BAD_ARGUMENT, "Java has no function for the normal distribution.");
 	}
 	en = next_espace();
 	load_side(lhs[en], &n_lhs[en], e->shown, e->n_shown);
@@ -704,6 +706,12 @@ value_of (token_type *p1, int n, const double *values)
 			break;
 		case LOGARITHM:
 			d = log(d);
+			break;
+		case NORMCDF:
+			d = normal_below(d);
+			break;
+		case NORMINV:
+			d = normal_inverse(d);
 			break;
 		default:
 			return NAN;
