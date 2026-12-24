@@ -472,6 +472,9 @@ parse_power:
 				operand = false;
 				continue;
 			}
+			if (*cp == '+' && !isdigit((unsigned char) cp[1]) && cp[1] != '.') {
+				goto syntax_error;	/* strtod(3) would accept "+inf" and "+nan" */
+			}
 			cp1 = cp;
 			errno = 0;
 			d = str_to_double(cp1, &cp);
