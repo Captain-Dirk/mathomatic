@@ -35,7 +35,11 @@ George Gesslein II, P.O. Box 224, Lansing, NY  14882-0224  USA.
 
 static int org_recurse(token_type *equation, int *np, int loc, int level, int *elocp);
 static int const_recurse(token_type *equation, int *np, int loc, int level, int iflag);
-static int compare_recurse(token_type *p1, int n1, int l1, token_type *p2, int n2, int l2, int *diff_signp);
+static int compare_recurse(token_type *p1, int n1, int l1, token_type *p2, int n2, int l2, int *diff_signp, int base);
+
+/* Operands of the second expression in compare_recurse(), those of all recursion levels one after the other: */
+static token_type	*compare_operands[MAX_COMPARE_TERMS];	/* operand pointer array */
+static char		compare_used[MAX_COMPARE_TERMS];	/* operand used flag array */
 static int order_recurse(token_type *equation, int *np, int loc, int level);
 
 /*
@@ -1888,7 +1892,7 @@ se_compare (
 	/* Find the proper ground levels of parentheses for the two sub-expressions: */
 	l1 = min_level(p1, n1);
 	l2 = min_level(p2, n2);
-	rv = compare_recurse(p1, n1, l1, p2, n2, l2, diff_signp);
+	rv = compare_recurse(p1, n1, l1, p2, n2, l2, diff_signp, 0);
 #if	DEBUG
 	if (rv && rv_should_be_false) {
 		error_bug("Expression compare optimization failed in se_compare().");
@@ -1903,7 +1907,12 @@ se_compare (
  * Optimizing or streamlining this would greatly speed things up.
  */
 static int
-compare_recurse (token_type *p1, int n1, int l1, token_type *p2, int n2, int l2, int *diff_signp)
+compare_recurse (
+    token_type *p1, int n1, int l1,
+    token_type *p2, int n2, int l2,
+    int *diff_signp,
+    int base		/* number of entries used in compare_operands[] */
+)
 {
 #define	compare_epsilon	epsilon
 
@@ -1912,8 +1921,8 @@ compare_recurse (token_type *p1, int n1, int l1, token_type *p2, int n2, int l2,
 	int		len;
 	int		first;
 	int		oc2;				/* operand count 2 */
-	token_type	*opa2[MAX_COMPARE_TERMS];	/* operand pointer array 2 */
-	char		used[MAX_COMPARE_TERMS];	/* operand used flag array 2 */
+	token_type	**opa2 = &compare_operands[base];	/* operand pointer array 2 */
+	char		*used = &compare_used[base];	/* operand used flag array 2 */
 	int		last_op1, op1 = 0, op2 = 0;
 	int		diff_op = false;
 	double		d1, c1, c2;
@@ -2002,7 +2011,7 @@ compare_recurse (token_type *p1, int n1, int l1, token_type *p2, int n2, int l2,
 	if (diff_op) {
 		if (p1->kind == CONSTANT && p1->level == l1 && op1 == TIMES) {
 			if (fabs(fabs(p1->token.constant) - 1.0) <= compare_epsilon) {
-				if (!compare_recurse(p1 + 2, n1 - 2, min_level(p1 + 2, n1 - 2), p2, n2, l2, diff_signp)) {
+				if (!compare_recurse(p1 + 2, n1 - 2, min_level(p1 + 2, n1 - 2), p2, n2, l2, diff_signp, base)) {
 					return false;
 				}
 				if (p1->token.constant < 0.0) {
@@ -2013,7 +2022,7 @@ compare_recurse (token_type *p1, int n1, int l1, token_type *p2, int n2, int l2,
 		}
 		if (p2->kind == CONSTANT && p2->level == l2 && op2 == TIMES) {
 			if (fabs(fabs(p2->token.constant) - 1.0) <= compare_epsilon) {
-				if (!compare_recurse(p1, n1, l1, p2 + 2, n2 - 2, min_level(p2 + 2, n2 - 2), diff_signp)) {
+				if (!compare_recurse(p1, n1, l1, p2 + 2, n2 - 2, min_level(p2 + 2, n2 - 2), diff_signp, base)) {
 					return false;
 				}
 				if (p2->token.constant < 0.0) {
@@ -2025,6 +2034,10 @@ compare_recurse (token_type *p1, int n1, int l1, token_type *p2, int n2, int l2,
 		return false;
 	}
 no_op2:
+	if (base + 1 >= ARR_CNT(compare_operands)) {
+		debug_string(1, "Expression too big to compare, because MAX_COMPARE_TERMS exceeded.");
+		return false;
+	}
 	opa2[0] = p2;
 	used[0] = false;
 	oc2 = 1;
@@ -2032,7 +2045,7 @@ no_op2:
 		if (pv1->level == l2) {
 			opa2[oc2] = pv1 + 1;
 			used[oc2] = false;
-			if (++oc2 >= ARR_CNT(opa2)) {
+			if (base + ++oc2 >= ARR_CNT(compare_operands)) {
 				debug_string(1, "Expression too big to compare, because MAX_COMPARE_TERMS exceeded.");
 				return false;
 			}
@@ -2077,7 +2090,7 @@ no_op2:
 				break;
 			}
 			if (compare_recurse(pv1, len, (pv1->level <= l1) ? l1 : (l1 + 1),
-			    opa2[i], (opa2[i+1] - opa2[i]) - 1, (opa2[i]->level <= l2) ? l2 : (l2 + 1), &j)) {
+			    opa2[i], (opa2[i+1] - opa2[i]) - 1, (opa2[i]->level <= l2) ? l2 : (l2 + 1), &j, base + oc2 + 1)) {
 				switch (op1) {
 				case 0:
 				case TIMES:
