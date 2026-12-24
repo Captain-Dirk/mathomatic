@@ -915,6 +915,8 @@ string_code_equation (
 
 static char *code_span_string(token_type *p1, int n, enum language_list language, int int_flag);
 
+#define	MAX_CODE_REPL	50	/* maximum number of nested operators that list_code() prints differently */
+
 /*
  * If the exponent of the power operator at token index i2 (level "level") is exactly
  * a fraction group num/denom with positive integer numerator, as produced by
@@ -965,9 +967,9 @@ list_code (
 	double	d;
 	int	compose_end = 0;	/* if set, the subexpression ending here was output whole by the lookahead */
 /* Operator tokens to print differently, decided by the pattern matching in the lookahead below: */
-	int		repl_idx[8];	/* token index of the operator */
-	char const	*repl_str[8];	/* string to print instead of the operator */
-	char		repl_skip[8];	/* number of following tokens to skip (the operand or a fraction group) */
+	int		repl_idx[MAX_CODE_REPL];	/* token index of the operator */
+	char const	*repl_str[MAX_CODE_REPL];	/* string to print instead of the operator */
+	char		repl_skip[MAX_CODE_REPL];	/* number of following tokens to skip (the operand or a fraction group) */
 	int		repl_n = 0;
 
 	if (string)
@@ -985,6 +987,16 @@ list_code (
 				APPEND(")");
 			} else {
 				cur_level++;
+/* forget the operators that have been printed: */
+				for (i2 = e2 = 0; i2 < repl_n; i2++) {
+					if (repl_idx[i2] >= i) {
+						repl_idx[e2] = repl_idx[i2];
+						repl_str[e2] = repl_str[i2];
+						repl_skip[e2] = repl_skip[i2];
+						e2++;
+					}
+				}
+				repl_n = e2;
 				for (i2 = i + 1; i2 < *np && equation[i2].level >= cur_level; i2 += 2) {
 					if (equation[i2].level == cur_level) {
 						for (e2 = 0; e2 < repl_n; e2++) {
@@ -1030,7 +1042,7 @@ list_code (
 							    && (d = code_num_over(equation, *np, i2, cur_level, 3.0)) > 0.0
 							    && fmod(d, 3.0) != 0.0) {
 /* Emit real cube roots; pow() returns NaN for negative bases, Mathomatic computes the real root. */
-								if (d == 1.0 && repl_n < 8) {
+								if (d == 1.0 && repl_n < MAX_CODE_REPL) {
 									APPEND(language == C ? "cbrt" : "Math.cbrt");
 									repl_idx[repl_n] = i2;
 									repl_str[repl_n] = "";
@@ -1091,13 +1103,32 @@ list_code (
 								}
 							} else if (!int_flag && (language == C || language == JAVA)
 							    && code_num_over(equation, *np, i2, cur_level, 2.0) == 1.0
-							    && repl_n < 8) {
+							    && repl_n < MAX_CODE_REPL) {
 /* sqrt() is correctly rounded and faster than pow(x, .5). */
 								APPEND(language == C ? "sqrt" : "Math.sqrt");
 								repl_idx[repl_n] = i2;
 								repl_str[repl_n] = "";
 								repl_skip[repl_n] = 3;	/* skip the 1/2 fraction group */
 								repl_n++;
+							} else if (!int_flag && language == PYTHON
+							    && (d = code_num_over(equation, *np, i2, cur_level, 3.0)) > 0.0
+							    && fmod(d, 2.0) == 0.0) {
+/* An even power of the cube root. Python calculates a complex number for negative bases. */
+								char	*u_string, *composed;
+								size_t	size;
+
+								u_string = code_span_string(&equation[i], i2 - i, language, int_flag);
+								if (u_string) {
+									size = strlen(u_string) + 64;
+									composed = (char *) malloc(size);
+									if (composed) {
+										snprintf(composed, size, "(abs(%s)**(%.0f.0/3.0))", u_string, d);
+										APPEND(composed);
+										free(composed);
+										compose_end = i2 + 4;
+									}
+									free(u_string);
+								}
 							} else if (!int_flag
 							    && (d = code_num_over(equation, *np, i2, cur_level, 0.0)) > 0.0
 							    && fmod(d, 2.0) == 1.0) {
@@ -1146,9 +1177,9 @@ list_code (
 							}
 							break;
 						case FACTORIAL:
-							if (!int_flag && language == C && repl_n < 8) {
-/* C has no factorial(); the true gamma function computes the same values. */
-								APPEND("tgamma");
+							if (!int_flag && language != JAVA && repl_n < MAX_CODE_REPL) {
+/* C has no factorial(), and Python only for integers; the true gamma function computes the same values. */
+								APPEND(language == C ? "tgamma" : "math.gamma");
 								repl_idx[repl_n] = i2;
 								repl_str[repl_n] = " + 1.0";
 								repl_skip[repl_n] = 1;
@@ -1203,7 +1234,7 @@ list_code (
 								break;
 							}
 							if (modulus_mode == 0) {
-								if (!int_flag && language == C && repl_n < 8) {
+								if (!int_flag && language == C && repl_n < MAX_CODE_REPL) {
 /* The %% operator does not compile for C doubles; fmod() truncates exactly like mode 0. */
 									APPEND("fmod");
 									repl_idx[repl_n] = i2;
