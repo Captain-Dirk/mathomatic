@@ -558,11 +558,10 @@ Mathomatic version 17.0.1.
 This is the last version with the library interface around matho_process().
 It gets bug fixes in the branch "17".
 
-CHANGES MADE TO MATHOMATIC 17.0.1 TO BRING IT UP TO VERSION 2.0.0:
+CHANGES MADE TO MATHOMATIC 17.0.1 TO BRING IT UP TO VERSION 18.0.0:
 
 12/24/26 - The library has a new call interface, which is totally incompatible
-           with all versions before. That's why the version numbers of this
-           branch start again with 2.0.0; it is newer than 17.0.1.
+           with all versions before.
 
            New functions ln(x), exp(x), sqrt(x), cbrt(x), and abs(x) in
            expressions. exp(), sqrt(), cbrt(), and abs() are converted to
@@ -592,4 +591,4 @@ CHANGES MADE TO MATHOMATIC 17.0.1 TO BRING IT UP TO VERSION 2.0.0:
            Text that is not completely understood is an error, with its
            position.
 
-Mathomatic version 2.0.0.
+Mathomatic version 18.0.0.

@@ -518,7 +518,7 @@ main(void)
 		printf("skipped: no locale with a decimal comma installed\n");
 	}
 
-	check("version", strncmp(matho_version(), "2.", 2) == 0);
+	check("version", strncmp(matho_version(), "18.", 3) == 0);
 	check("signal handler of the program is kept", signal(SIGFPE, SIG_DFL) == host_handler);
 	matho_relation_free(r2);
 	matho_relation_free(NULL);

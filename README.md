@@ -3,13 +3,13 @@
 **A small, portable computer algebra system in plain C — and the rare one
 that hands you its solutions as compilable C code.**
 
-> **This is version 2.0.0. The call interface of its library is totally
+> **This is version 18.0.0. The call interface of its library is totally
 > incompatible with version 17 and everything before it.** No function of the
 > old interface is left: programs written for `matho_process()` neither compile
 > nor run with it and [have to be rewritten](#coming-from-version-17). Version 17
 > stays available in the branch
 > [`17`](https://github.com/Captain-Dirk/mathomatic/tree/17) and gets bug
-> fixes there. The version numbers start again: 2.0.0 is newer than 17.
+> fixes there.
 
 Mathomatic was written by George Gesslein II between 1987 and 2012 and
 released under the GNU LGPL. After the author's death the project site
@@ -208,7 +208,7 @@ There is no compatibility layer. The two libraries have only the names
 `matho_version()`, `matho_limit()`, and `matho_abort()` in common. What a program
 did before, and what it does now:
 
-| Version 17 | Version 2.0.0 |
+| Version 17 | Version 18 |
 |---|---|
 | `matho_init()`, `matho_clear()`, `free_mem()` | nothing to initialize; `matho_relation_free()`, and `matho_cleanup()` at the end |
 | `matho_parse("y = ...")` | `matho_relation_new("y = ...", names, &error)` |

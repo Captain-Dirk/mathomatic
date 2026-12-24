@@ -140,7 +140,7 @@ EXPORT unsigned long matho_limit(unsigned long limit);
 /* Make the call in progress in another thread, or interrupted by a signal, return soon. */
 EXPORT void matho_abort(void);
 
-/* The version and source git hash if known, like "2.0.0 430b037". Use it in keys of cached results. */
+/* The version and source git hash if known, like "18.0.0 430b037". Use it in keys of cached results. */
 EXPORT const char *matho_version(void);
 
 /* Free the memory of the engine, it is allocated again when needed. Relations are not affected. */
