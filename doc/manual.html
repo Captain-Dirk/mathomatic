@@ -678,10 +678,13 @@ and their inverses <b>asin(x)</b>, <b>acos(x)</b>, <b>atan(x)</b> are built in, 
 They are solved and differentiated, also if the variable is in several of them, like in <b>a*sin(x)+b*cos(x)=c</b>,
 as long as the angles are multiples of each other or differ by something without the variable.
 Solutions are given within one period, add multiples of <b>2*pi</b>, or <b>pi</b> for <b>tan(x)</b>, to get the others.
-If the sine or cosine is a common factor, it is removed with a warning, because it might be zero.
+There is a warning if solutions are missing, because the equation is a product or because a sine or cosine might be zero.
+If the angle contains an inverse function of the variable, like in <b>cos(2*acos(x))=a</b>, the other periods give other solutions.
 Only basic simplifications are done, like <b>sin(x)^2+cos(x)^2</b> to 1, or <b>sin(pi/6)</b> to 1/2.
 The hyperbolic functions <b>sinh(x)</b>, <b>cosh(x)</b>, <b>tanh(x)</b>, <b>asinh(x)</b>, <b>acosh(x)</b>, <b>atanh(x)</b>
 are converted to powers of <b>e</b> and logarithms.
+This makes <b>asinh(x)</b> inaccurate for large negative numbers, use <b>-asinh(-x)</b> for them:
+at -10000000 only 4 digits are right, and from -100000000 on the result is minus infinity.
 <p>
 The normal distribution is built in, too: <b>normcdf(x)</b> is the probability of a value below <b>x</b>,
 and <b>norminv(x)</b> is the inverse of that. The density <b>normpdf(x)</b>

@@ -75,21 +75,21 @@ static int poly_solve(long v);
 static int g_of_f(int op, token_type *operandp, token_type *side1p, int *side1np, token_type *side2p, int *side2np);
 static int flip(token_type *side1p, int *side1np, token_type *side2p, int *side2np);
 static int solve_by_method(int method, long v, token_type *leftp, int *leftnp, token_type *rightp, int *rightnp);
+static void free_solutions(int n);
 static int start_samples(sampler_type *s, int en, int n_fixed);
 static int next_sample(sampler_type *s);
 static int test_root(int en, approx_type root, var_value_type *values, int n_values);
 
-#define	SOLVE_METHODS	7	/* number of ways to solve an equation if the normal one fails */
+#define	SOLVE_METHODS	8	/* number of ways to solve an equation if the normal one fails */
 #define	METHOD_WORK	2000000	/* effort limit of each in the library, those that work rarely need a tenth of that */
 
 static int	repeat_count;
 static int	prev_n1, prev_n2;
+static long	solve_variable;		/* what solve_recurse() solves for, 0 if that is no variable */
 
 static int	last_int_var = 0;
 
-#if	LIBRARY
-static int	other_solutions[8];	/* equation spaces with solutions found by solve_sub() besides its result */
-#endif
+static int	other_solutions[16];	/* equation spaces with solutions found by solve_sub() besides its result */
 static int	n_other_solutions;
 
 #if	!LIBRARY
@@ -180,6 +180,15 @@ solve_sub (
     int *rightnp	/* pointer to length of RHS */
 )
 {
+	return solve_ways(wantp, wantn, leftp, leftnp, rightp, rightnp, SOLVE_METHODS);
+}
+
+/*
+ * The same with a limited number of extra ways to solve, see solve_by_method().
+ */
+int
+solve_ways (token_type *wantp, int wantn, token_type *leftp, int *leftnp, token_type *rightp, int *rightnp, int n_methods)
+{
 	const int	n_left = max(*leftnp, 0), n_right = max(*rightnp, 0), n_other = n_other_solutions;
 	const int	old_symb = symb_flag, old_approximate = approximate_roots;
 	const unsigned long	limit = work_limit;
@@ -197,7 +206,7 @@ solve_sub (
 	blt(saved, leftp, n_left * sizeof(token_type));
 	blt(&saved[n_left], rightp, n_right * sizeof(token_type));
 	blt(save_save, jmp_save, sizeof(jmp_save));
-	for (method = 0; method <= SOLVE_METHODS; method++) {
+	for (method = 0; method <= n_methods; method++) {
 #if	LIBRARY
 		if (method && (limit == 0 || work_done + METHOD_WORK < limit))
 			work_limit = work_done + METHOD_WORK;
@@ -219,7 +228,7 @@ solve_sub (
 			*leftnp = n_left;
 			blt(rightp, &saved[n_left], n_right * sizeof(token_type));
 			*rightnp = n_right;
-			n_other_solutions = n_other;
+			free_solutions(n_other);
 		}
 		if (i != 0 || rv != 0 || wantn != 1 || wantp->kind != VARIABLE)
 			break;
@@ -266,6 +275,7 @@ solve_recurse (
 	repeat_count = 0;
 	prev_n1 = 0;
 	prev_n2 = 0;
+	solve_variable = (wantn == 1 && wantp->kind == VARIABLE) ? wantp->token.variable : 0;
 	if (*leftnp <= 0 || *rightnp <= 0) {
 #if	!HELP
 		error(_("Solving requires an equation."));
@@ -1411,53 +1421,6 @@ replace_even_powers (token_type *equation, int *np, long from, int op, long to, 
 }
 
 /*
- * Return true if a term has the factor V_SINE or V_COSINE, or a power of that.
- */
-static int
-has_factor (token_type *p, part_type *term, long factor)
-{
-	part_type	factors[MAX_PARTS];
-	int		i, k;
-
-	for (i = split_parts(p, term->start, term->end, TIMES, DIVIDE, factors) - 1; i >= 0; i--) {
-		k = factors[i].start;
-		if (factors[i].op == TIMES && p[k].kind == VARIABLE && p[k].token.variable == factor
-		    && (factors[i].end == k + 1 || (factors[i].end == k + 3 && p[k+1].token.operatr == POWER
-		    && p[k+2].kind == CONSTANT && p[k+2].token.constant > 1.0)))
-			return true;
-	}
-	return false;
-}
-
-/*
- * If all terms of the equation have the factor V_SINE or V_COSINE, which is in "factor", remove it,
- * so that it isn't zero any more where that is. The right side becomes zero.
- *
- * Return true if it was removed.
- */
-static int
-remove_factor (token_type *leftp, int *leftnp, token_type *rightp, int *rightnp, long factor)
-{
-	part_type	terms[MAX_PARTS];
-	int		i, n_terms, removed = false;
-
-	for (;; removed = true) {
-		make_difference(leftp, leftnp, rightp, *rightnp, false);
-		*rightnp = 0;
-		put_constant(rightp, rightnp, 0.0, 1);
-		n_terms = split_parts(leftp, 0, *leftnp, PLUS, MINUS, terms);
-		for (i = 0; i < n_terms && has_factor(leftp, &terms[i], factor); i++)
-			;
-		if (n_terms == 0 || i < n_terms)
-			return removed;
-		for (i = 0; i < *leftnp; i++)
-			leftp[i].level++;
-		put_operator(leftp, leftnp, DIVIDE, 1);		/* make_difference() expands this */
-		put_variable(leftp, leftnp, factor, 1);
-	}
-}
-
-/*
  * Return true if the equation, of which the right side is zero, holds for these values of V_SINE and V_COSINE,
  * whatever the values of the other variables are.
  */
@@ -1486,7 +1449,7 @@ holds_at_angle (token_type *leftp, int leftn, double sine, double cosine)
 				passed = 0;
 				break;
 			}
-			passed += (result == ROOT_HOLDS);
+			passed += (result == ROOT_HOLDS || result == ROOT_LIKELY);
 		}
 	}
 	n_lhs[en] = 0;
@@ -1495,30 +1458,346 @@ holds_at_angle (token_type *leftp, int leftn, double sine, double cosine)
 }
 
 /*
- * There are more solutions, where the function "op" of the angle is zero. The library stores them.
+ * Replace V_SINE and V_COSINE with the sine and cosine of an angle.
  */
 static void
-add_solution (long v, short_type *angle, int op)
+put_angle (token_type *equation, int *np, short_type *angle)
 {
-#if	LIBRARY
+	int	n = 0;
+
+	put_expression(scratch, &n, angle->p, angle->n, 2);
+	put_operation(scratch, &n, SINE, 1.0, 1);
+	subst_var_with_exp(equation, np, scratch, n, V_SINE);
+	scratch[n-2].token.operatr = COSINE;
+	subst_var_with_exp(equation, np, scratch, n, V_COSINE);
+}
+
+/*
+ * Forget all other solutions except the first "n".
+ */
+static void
+free_solutions (int n)
+{
+	while (n_other_solutions > n) {
+		n_other_solutions--;
+		n_lhs[other_solutions[n_other_solutions]] = 0;
+		n_rhs[other_solutions[n_other_solutions]] = 0;
+	}
+}
+
+/*
+ * Solve another equation for variable "v", of which the right side is zero, and store the solution.
+ * If "angle" is not NULL, V_SINE and V_COSINE are the sine and cosine of it.
+ *
+ * For the return value see solve_sub().
+ */
+static int
+add_solution (long v, token_type *p, int n, short_type *angle)
+{
 	token_type	want;
-	int		en;
+	int		en, rv;
 
 	if (n_other_solutions >= ARR_CNT(other_solutions))
-		return;
+		return false;
 	en = next_espace();
+	other_solutions[n_other_solutions++] = en;
 	n_lhs[en] = n_rhs[en] = 0;
-	put_expression(lhs[en], &n_lhs[en], angle->p, angle->n, 2);
-	put_operation(lhs[en], &n_lhs[en], op, 1.0, 1);
+	put_expression(lhs[en], &n_lhs[en], p, n, 1);
 	put_constant(rhs[en], &n_rhs[en], 0.0, 1);
+	if (angle)
+		put_angle(lhs[en], &n_lhs[en], angle);
 	want.level = 1;
 	want.kind = VARIABLE;
 	want.token.variable = v;
-	if (solve_sub(&want, 1, lhs[en], &n_lhs[en], rhs[en], &n_rhs[en]) > 0)
+	rv = solve_sub(&want, 1, lhs[en], &n_lhs[en], rhs[en], &n_rhs[en]);
+	if (rv <= 0) {
+		free_solutions(n_other_solutions - 1);
+	} else if (rv > 1) {		/* the solution 0 was removed */
+		if (n_other_solutions >= ARR_CNT(other_solutions))
+			return false;
+		en = next_espace();
 		other_solutions[n_other_solutions++] = en;
-#else
-	warning(_("Possible solutions where the sine or cosine is zero were removed."));
+		n_lhs[en] = n_rhs[en] = 0;
+		put_variable(lhs[en], &n_lhs[en], v, 1);
+		put_constant(rhs[en], &n_rhs[en], 0.0, 1);
+	}
+	return rv;
+}
+
+/*
+ * Return true if an expression is the constant 0.
+ */
+static int
+is_zero (token_type *p, int n)
+{
+	return n == 1 && p[0].kind == CONSTANT && p[0].token.constant == 0.0;
+}
+
+/*
+ * Get the factors with variable "v" that might make a product zero, without their constant exponents.
+ * If "v" is V_SINE, the ones with V_COSINE are included.
+ *
+ * Return the number of factors.
+ */
+static int
+zero_factors (token_type *p, int n, long v, part_type *factors)
+{
+	int	i, loc, start, end, n_factors = 0;
+
+	n = split_parts(p, 0, n, TIMES, DIVIDE, factors);
+	for (i = 0; i < n; i++) {
+		start = factors[i].start;
+		end = factors[i].end;
+		loc = outer_operator(p, start, end);
+		if (loc && p[loc].token.operatr == POWER) {
+			if (loc == end - 2 && p[loc+1].kind == CONSTANT) {
+				if (p[loc+1].token.constant <= 0.0)
+					continue;
+				end = loc;
+			} else if (!found_var(&p[start], loc - start, v)) {
+				continue;		/* e^x is never zero */
+			}
+		}
+		if (factors[i].op == DIVIDE || !(found_var(&p[start], end - start, v)
+		    || (v == V_SINE && found_var(&p[start], end - start, V_COSINE))))
+			continue;
+		factors[n_factors].start = start;
+		factors[n_factors++].end = end;
+	}
+	return n_factors;
+}
+
+/*
+ * Remove everything except one part of an expression.
+ */
+static void
+keep_part (token_type *p, int *np, part_type *part)
+{
+	*np = part->end - part->start;
+	blt(p, &p[part->start], *np * sizeof(token_type));
+}
+
+/*
+ * If all terms of a sum have the factor "v", put it in front. The simplification doesn't always do that, for example because of 2^.5.
+ */
+static void
+extract_factor (token_type *p, int *np, long v)
+{
+	part_type	terms[MAX_PARTS], factors[MAX_PARTS];
+	int		locs[MAX_PARTS];
+	int		i, j, k, n_terms;
+
+	n_terms = split_parts(p, 0, *np, PLUS, MINUS, terms);
+	if (n_terms < 2)
+		return;
+	for (i = 0; i < n_terms; i++) {
+		locs[i] = -1;
+		for (j = split_parts(p, terms[i].start, terms[i].end, TIMES, DIVIDE, factors) - 1; j >= 0; j--) {
+			k = factors[j].start;
+			if (factors[j].op == TIMES && p[k].kind == VARIABLE && p[k].token.variable == v
+			    && (factors[j].end == k + 1 || (factors[j].end == k + 3 && p[k+1].token.operatr == POWER
+			    && p[k+2].kind == CONSTANT && p[k+2].token.constant > 1.0)))
+				locs[i] = k;
+		}
+		if (locs[i] < 0)
+			return;
+	}
+	for (i = 0; i < n_terms; i++) {
+		k = locs[i];
+		if (k + 1 < terms[i].end && p[k+1].token.operatr == POWER && p[k+1].level == p[k].level) {
+			p[k+2].token.constant -= 1.0;
+		} else {
+			p[k].kind = CONSTANT;
+			p[k].token.constant = 1.0;
+		}
+	}
+	for (i = 0; i < *np; i++)
+		p[i].level++;
+	put_operator(p, np, TIMES, 1);
+	put_variable(p, np, v, 1);
+	simp_loop(p, np);
+}
+
+/*
+ * Simplify an expression that is equal to zero to the numerator of a single fraction, with its factors.
+ */
+static void
+make_numerator (token_type *p, int *np)
+{
+	part_type	factors[MAX_PARTS];
+	int		i;
+
+	simple_frac_side(p, np);
+	for (i = split_parts(p, 0, *np, TIMES, DIVIDE, factors) - 1; i >= 0; i--) {
+		if (factors[i].op == DIVIDE)
+			set_part(p, np, factors[i].start, factors[i].end, 1.0);
+	}
+	simpa_side(p, np, true, false);
+	extract_factor(p, np, V_SINE);
+	extract_factor(p, np, V_COSINE);
+}
+
+/*
+ * Solve a product that is equal to zero. Each of its factors might be zero, the first ones are stored as other solutions.
+ * "angle" is as in add_solution().
+ *
+ * For the return value see solve_sub(), 0 if it is no product, or a factor can't be solved.
+ */
+static int
+solve_product (long v, token_type *leftp, int *leftnp, token_type *rightp, int *rightnp, short_type *angle)
+{
+	part_type	factors[MAX_PARTS];
+	int		i, n, rv, old_n = n_other_solutions;
+
+	n = zero_factors(leftp, *leftnp, angle ? V_SINE : v, factors);
+	if (n < 2)
+		return false;
+	for (i = 0; i < n; i++) {
+		rv = add_solution(v, &leftp[factors[i].start], factors[i].end - factors[i].start, angle);
+#if	LIBRARY
+		if (rv == 0 || rv == -1)
+			return false;
 #endif
+	}
+	if (n_other_solutions <= old_n)
+		return false;
+	n = other_solutions[--n_other_solutions];
+	blt(leftp, lhs[n], n_lhs[n] * sizeof(token_type));
+	*leftnp = n_lhs[n];
+	blt(rightp, rhs[n], n_rhs[n] * sizeof(token_type));
+	*rightnp = n_rhs[n];
+	n_lhs[n] = n_rhs[n] = 0;
+#if	!LIBRARY
+	free_solutions(old_n);
+	warning(_("The equation is a product, other solutions where another factor is zero were removed."));
+#endif
+	return true;
+}
+
+/*
+ * Return true if there is V_SINE or V_COSINE in this part of an expression.
+ */
+static int
+has_angle (token_type *p, int start, int end)
+{
+	return found_var(&p[start], end - start, V_SINE) || found_var(&p[start], end - start, V_COSINE);
+}
+
+/*
+ * If all of V_SINE and V_COSINE are in one part of the equation, like in y = (a*sin(x)+b*cos(x))^2,
+ * solve for the smallest such part, which becomes the left side then.
+ *
+ * Return false if that fails.
+ */
+static int
+isolate_angle (token_type *leftp, int *leftnp, token_type *rightp, int *rightnp)
+{
+	token_type	*p = leftp, want;
+	short_type	part;
+	int		*np = leftnp;
+	int		i, level, start = 0, end, part_start, part_end;
+
+	if (!has_angle(leftp, 0, *leftnp)) {
+		p = rightp;
+		np = rightnp;
+	} else if (has_angle(rightp, 0, *rightnp)) {
+		return true;
+	}
+	for (end = *np; end > start + 1; start = part_start, end = part_end) {
+		level = min_level(&p[start], end - start);
+		part_start = start;
+		for (i = start + 1; i < end && (p[i].level > level || !has_angle(p, part_start, i)); i += 2) {
+			if (p[i].level == level)
+				part_start = i + 1;
+		}
+		part_end = min(i, end);
+		if (part_end < end && has_angle(p, part_end + 1, end))
+			break;		/* they are in several parts here */
+	}
+	if (end - start == *np || end - start > ARR_CNT(part.p))
+		return true;
+	part.n = end - start;
+	blt(part.p, &p[start], part.n * sizeof(token_type));
+	want.level = 1;
+	want.kind = VARIABLE;
+	want.token.variable = V_SUBST;
+	i = 0;
+	put_variable(scratch, &i, V_SUBST, 1);
+	replace_part(p, np, start, end, i);
+	if (solve_recurse(&want, 1, leftp, leftnp, rightp, rightnp) <= 0)
+		return false;
+	*leftnp = 0;
+	put_expression(leftp, leftnp, part.p, part.n, 1);
+	return true;
+}
+
+/*
+ * Return the number of factors V_SINE and V_COSINE of a term, or -1 if they are in something else than a product.
+ */
+static int
+angle_degree (token_type *p, part_type *term)
+{
+	part_type	factors[MAX_PARTS];
+	int		i, n, start, end, degree = 0;
+
+	n = split_parts(p, term->start, term->end, TIMES, DIVIDE, factors);
+	for (i = 0; i < n; i++) {
+		start = factors[i].start;
+		end = factors[i].end;
+		if (!has_angle(p, start, end))
+			continue;
+		if (factors[i].op != DIVIDE && end == start + 1)
+			degree++;
+		else if (factors[i].op != DIVIDE && end == start + 3 && p[start+1].token.operatr == POWER
+		    && p[start+2].kind == CONSTANT && p[start+2].token.constant > 0.0 && p[start+2].token.constant < 100.0
+		    && fmod(p[start+2].token.constant, 1.0) == 0.0)
+			degree += p[start+2].token.constant;
+		else
+			return -1;
+	}
+	return n > 0 ? degree : -1;
+}
+
+/*
+ * Replace V_SINE with 2*t/(1+t^2) and V_COSINE with (1-t^2)/(1+t^2) in an expanded sum that is equal to zero,
+ * where t is V_SUBST, the tangent of half the angle. The sum is multiplied by the denominator.
+ *
+ * Return false if that is not possible.
+ */
+static int
+put_half_angle (token_type *p, int *np)
+{
+	part_type	terms[MAX_PARTS];
+	int		degrees[MAX_PARTS];
+	int		i, j, n, n_terms, max_degree = 0;
+
+	n_terms = split_parts(p, 0, *np, PLUS, MINUS, terms);
+	for (i = 0; i < n_terms; i++) {
+		degrees[i] = angle_degree(p, &terms[i]);
+		if (degrees[i] < 0)
+			return false;
+		max_degree = max(max_degree, degrees[i]);
+	}
+	for (i = n_terms - 1; i >= 0; i--) {
+		if (degrees[i] == max_degree)
+			continue;
+		n = 0;
+		put_expression(scratch, &n, &p[terms[i].start], terms[i].end - terms[i].start, 2);
+		for (j = degrees[i]; j < max_degree; j++) {
+			put_operator(scratch, &n, TIMES, 1);
+			put_one_and_square(scratch, &n, PLUS, V_SUBST, 2);
+		}
+		replace_part(p, np, terms[i].start, terms[i].end, n);
+	}
+	n = 0;
+	put_one_and_square(scratch, &n, MINUS, V_SUBST, 1);
+	subst_var_with_exp(p, np, scratch, n, V_COSINE);
+	n = 0;
+	put_constant(scratch, &n, 2.0, 1);
+	put_operator(scratch, &n, TIMES, 1);
+	put_variable(scratch, &n, V_SUBST, 1);
+	subst_var_with_exp(p, np, scratch, n, V_SINE);
+	return n_terms > 0;
 }
 
 /*
@@ -1537,28 +1816,27 @@ add_solution (long v, short_type *angle, int op)
 static int
 solve_for_angle (int way, long v, token_type *leftp, int *leftnp, token_type *rightp, int *rightnp)
 {
-	short_type	angle;
-	token_type	want;
-	int		side, n, op, rv;
-	int		zeros[4], n_zeros = 0;	/* functions that solve the equation where they are zero */
+	static const int	functions[] = { 0, SINE, COSINE, TANGENT, TANGENT };
+	part_type		factors[MAX_PARTS];
+	short_type		angle;
+	token_type		want;
+	int			i, n, rv, more = 0;	/* a function that solves the equation if it is zero */
 
-	if (!substitute_angles(v, leftp, leftnp, rightp, rightnp, &angle))
+	if (!substitute_angles(v, leftp, leftnp, rightp, rightnp, &angle) || !isolate_angle(leftp, leftnp, rightp, rightnp))
 		return false;
-	for (side = 0; side < 2; side++) {
-		if (remove_factor(leftp, leftnp, rightp, rightnp, side ? V_COSINE : V_SINE))
-			zeros[n_zeros++] = side ? COSINE : SINE;
-	}
-	if (n_zeros && !found_var(leftp, *leftnp, V_SINE) && !found_var(leftp, *leftnp, V_COSINE)) {
-/* nothing is left of the equation, for example of sin(x)*cos(x) = 0 */
-		op = zeros[--n_zeros];
-		way = 0;
-		goto solved;
-	}
+	make_difference(leftp, leftnp, rightp, *rightnp, true);
+	*rightnp = 0;
+	put_constant(rightp, rightnp, 0.0, 1);
+	make_numerator(leftp, leftnp);
+	n = zero_factors(leftp, *leftnp, V_SINE, factors);
+	if (n != 1)
+		return way == 1 && solve_product(v, leftp, leftnp, rightp, rightnp, &angle);
+	keep_part(leftp, leftnp, factors);
+	expand_side(leftp, leftnp, true);
 	want.level = 1;
 	want.kind = VARIABLE;
 	want.token.variable = (way == 1) ? V_SINE : (way == 2) ? V_COSINE : V_SUBST;
-	op = (way == 1) ? SINE : (way == 2) ? COSINE : TANGENT;
-/* The right side is zero here, see remove_factor(). */
+	n = 0;
 	switch (way) {
 	case 1:
 		replace_even_powers(leftp, leftnp, V_COSINE, MINUS, V_SINE, 1.0);
@@ -1568,48 +1846,51 @@ solve_for_angle (int way, long v, token_type *leftp, int *leftnp, token_type *ri
 		break;
 	case 3:
 		if (holds_at_angle(leftp, *leftnp, 1.0, 0.0))
-			zeros[n_zeros++] = COSINE;
-		n = 0;
+			more = COSINE;
 		put_variable(scratch, &n, V_SUBST, 1);
 		put_operator(scratch, &n, TIMES, 1);
 		put_variable(scratch, &n, V_COSINE, 1);
 		subst_var_with_exp(leftp, leftnp, scratch, n, V_SINE);
 		expand_side(leftp, leftnp, true);	/* (t*cos(a))^2 as well */
 		replace_even_powers(leftp, leftnp, V_COSINE, PLUS, V_SUBST, -1.0);
+/* A common factor cos(a) isn't zero, except in the case above: */
+		simpa_side(leftp, leftnp, true, false);
+		for (i = zero_factors(leftp, *leftnp, V_COSINE, factors) - 1; i >= 0; i--) {
+			if (factors[i].end == factors[i].start + 1)
+				set_part(leftp, leftnp, factors[i].start, factors[i].end, 1.0);
+		}
 		break;
 	default:
 		if (holds_at_angle(leftp, *leftnp, 0.0, -1.0))
-			zeros[n_zeros++] = SINE;
-		n = 0;
-		put_one_and_square(scratch, &n, MINUS, V_SUBST, 2);
-		put_operator(scratch, &n, DIVIDE, 1);
-		put_one_and_square(scratch, &n, PLUS, V_SUBST, 2);
-		subst_var_with_exp(leftp, leftnp, scratch, n, V_COSINE);
-		n = 0;
-		put_constant(scratch, &n, 2.0, 1);
-		put_operator(scratch, &n, TIMES, 1);
-		put_variable(scratch, &n, V_SUBST, 1);
-		put_operator(scratch, &n, DIVIDE, 1);
-		put_one_and_square(scratch, &n, PLUS, V_SUBST, 2);
-		subst_var_with_exp(leftp, leftnp, scratch, n, V_SINE);
+			more = SINE;
+		if (!put_half_angle(leftp, leftnp))
+			return false;
 		break;
 	}
-	if (!found_var(leftp, *leftnp, want.token.variable))
+	expand_side(leftp, leftnp, false);
+/* It must not be divided by something with the other function, that might be zero: */
+	if ((way != 1 && found_var(leftp, *leftnp, V_SINE)) || (way != 2 && found_var(leftp, *leftnp, V_COSINE))
+	    || !found_var(leftp, *leftnp, want.token.variable))
 		return false;
 	rv = solve_recurse(&want, 1, leftp, leftnp, rightp, rightnp);
-	if (rv <= 0 || found_var(rightp, *rightnp, V_SINE) || found_var(rightp, *rightnp, V_COSINE) || found_var(rightp, *rightnp, V_SUBST))
+	if (rv <= 0)
 		return false;
-	if (rv > 1)
-		zeros[n_zeros++] = op;		/* the solution 0 was removed */
 /* The substitution makes long terms, of which something like (y^2)^.5 may remain if these are simplified: */
 	simpa_repeat_side(rightp, rightnp, false, false);
-solved:
-	while (n_zeros > 0)
-		add_solution(v, &angle, zeros[--n_zeros]);
 	*leftnp = 0;
 	put_expression(leftp, leftnp, angle.p, angle.n, 3);
 	put_operation(leftp, leftnp, DIVIDE, (way == 4) ? 2.0 : 1.0, 2);
-	put_operation(leftp, leftnp, op, 1.0, 1);
+	put_operation(leftp, leftnp, functions[way], 1.0, 1);
+#if	LIBRARY
+	if (rv > 1 && add_solution(v, leftp, *leftnp, NULL) <= 0)	/* the solution 0 was removed */
+		return false;
+	want.token.variable = (more == SINE) ? V_SINE : V_COSINE;
+	if (more && add_solution(v, &want, 1, &angle) <= 0)
+		return false;
+#else
+	if (rv > 1 || more)
+		warning(_("Possible solutions where the sine or cosine is zero were removed."));
+#endif
 	return true;
 }
 
@@ -1620,15 +1901,31 @@ solved:
 static int
 solve_by_method (int method, long v, token_type *leftp, int *leftnp, token_type *rightp, int *rightnp)
 {
+	part_type	factors[MAX_PARTS];
 	short_type	kernel;
 	token_type	want;
-	int		rv;
+	int		i, rv;
 
 	want.level = 1;
 	want.kind = VARIABLE;
 	want.token.variable = V_SUBST;
 	switch (method) {
 	case 1:
+/* There is no product in y = f(x), so don't waste time with it: */
+		if ((!found_var(leftp, *leftnp, v) && !is_zero(leftp, *leftnp))
+		    || (!found_var(rightp, *rightnp, v) && !is_zero(rightp, *rightnp)))
+			return false;
+		if (!is_zero(rightp, *rightnp) || zero_factors(leftp, *leftnp, v, factors) < 2) {
+			for (i = 0; i < *leftnp; i++)
+				leftp[i].level++;
+			put_operator(leftp, leftnp, MINUS, 1);
+			put_expression(leftp, leftnp, rightp, *rightnp, 2);
+			simpa_side(leftp, leftnp, true, false);
+			*rightnp = 0;
+			put_constant(rightp, rightnp, 0.0, 1);
+		}
+		return solve_product(v, leftp, leftnp, rightp, rightnp, NULL);
+	case 2:
 		if (!substitute_powers(v, leftp, leftnp, rightp, rightnp, &kernel))
 			return false;
 		debug_string(1, _("Substituting the powers:"));
@@ -1638,16 +1935,16 @@ solve_by_method (int method, long v, token_type *leftp, int *leftnp, token_type 
 		blt(leftp, kernel.p, kernel.n * sizeof(token_type));
 		*leftnp = kernel.n;
 		break;
-	case 2:
+	case 3:
 		if (!take_logarithms(v, leftp, leftnp, rightp, rightnp))
 			return false;
 		break;
-	case 3:
+	case 4:
 		if (!combine_logarithms(v, leftp, leftnp, rightp, rightnp))
 			return false;
 		break;
 	default:
-		if (!solve_for_angle(method - 3, v, leftp, leftnp, rightp, rightnp))
+		if (!solve_for_angle(method - 4, v, leftp, leftnp, rightp, rightnp))
 			return false;
 		break;
 	}
@@ -1985,6 +2282,27 @@ big_bbreak:
 	return true;
 }
 
+#if	LIBRARY
+/*
+ * Return true if there is an inverse sine, cosine or tangent of something with variable "v" in the expression.
+ */
+static int
+has_inverse_angle (token_type *p, int n, long v)
+{
+	int	i, j;
+
+	for (i = 1; i < n; i += 2) {
+		if (!IS_ANGLE(inverse_function(p[i].token.operatr)))
+			continue;
+		for (j = i - 1; j > 0 && p[j-1].level > p[i].level; j -= 2)
+			;
+		if (found_var(&p[j], i - j, v))
+			return true;
+	}
+	return false;
+}
+#endif
+
 /*
  * This is the heart of Mathomatic solving:
  * It applies an identical mathematical operation to both sides of an equation.
@@ -2018,6 +2336,9 @@ g_of_f (
 {
 	token_type	*p1, *p2, *ep;
 	int		oldn, operandn;
+#if	LIBRARY
+	int		i;
+#endif
 	double		numerator, denominator;
 	double		d1, d2;
 	complexs	c1, c2;
@@ -2088,6 +2409,21 @@ g_of_f (
 			put_operation(side2p, side2np, DIVIDE, 2.0, 2);
 		}
 		*side1np = (operandp - 1) - side1p;
+#if	LIBRARY
+/* 2*acos(x) goes from 0 to 2*pi, so the periods next to that are needed as well: */
+		if (IS_ANGLE(op) && has_inverse_angle(side1p, *side1np, solve_variable)) {
+			for (p2 = side2p; p2 < &side2p[*side2np]; p2++)
+				p2->level++;
+			for (i = 0; i < 2; i++) {
+				put_operator(side2p, side2np, PLUS, 1);
+				put_variable(side2p, side2np, V_NULL, 2);
+				next_sign(&side2p[*side2np-1].token.variable);
+				put_operator(side2p, side2np, TIMES, 2);
+				put_variable(side2p, side2np, V_PI, 2);
+				put_operation(side2p, side2np, DIVIDE, (op == TANGENT) ? 2.0 : 1.0, 2);
+			}
+		}
+#endif
 		return true;
 	}
 	if (op == LOGARITHM) {
@@ -2575,18 +2911,32 @@ eval_expr (
 }
 
 /*
- * Return the sum of the sizes of all terms of a sum, 0 if it is something else.
+ * Return the size of the terms in an expression, as a measure for how close to zero it is.
+ * This is the sum of the sizes for a sum, and the product of the sizes of its factors for a product.
+ * It is 0 for something else, or if a factor is not known well enough, like in (x-1)/(x-1).
  */
 static double
 size_of_terms (token_type *p, int n, var_value_type *values, int n_values)
 {
-	part_type	terms[MAX_PARTS];
-	double		size = 0.0;
-	int		i, n_terms;
+	part_type	parts[MAX_PARTS];
+	approx_type	d;
+	double		size = 0.0, factor;
+	int		i, n_parts;
 
-	n_terms = split_parts(p, 0, n, PLUS, MINUS, terms);
-	for (i = 0; i < n_terms && n_terms > 1; i++)
-		size += fabs(eval_expr(&p[terms[i].start], terms[i].end - terms[i].start, values, n_values).value);
+	n_parts = split_parts(p, 0, n, PLUS, MINUS, parts);
+	if (n_parts > 1) {
+		for (i = 0; i < n_parts; i++)
+			size += fabs(eval_expr(&p[parts[i].start], parts[i].end - parts[i].start, values, n_values).value);
+		return size;
+	}
+	n_parts = split_parts(p, 0, n, TIMES, TIMES, parts);
+	for (i = 0; i < n_parts && n_parts > 1; i++) {
+		d = eval_expr(&p[parts[i].start], parts[i].end - parts[i].start, values, n_values);
+		factor = max(fabs(d.value), size_of_terms(&p[parts[i].start], parts[i].end - parts[i].start, values, n_values));
+		if (!isfinite(factor) || !(d.error <= 1.0e-7 * factor))
+			return 0.0;
+		size = (i ? size : 1.0) * factor;
+	}
 	return size;
 }
 
@@ -3483,7 +3833,7 @@ solve_attempt (attempt_type *a)
 		n_rhs[en] = 1;
 		add_root(a, en);
 	}
-	for (i = 0; i < n_other_solutions; i++) {
+	for (i = n_other_solutions - 1; i >= 0; i--) {
 		simp_loop(rhs[other_solutions[i]], &n_rhs[other_solutions[i]]);
 		split_roots(a, other_solutions[i]);
 	}

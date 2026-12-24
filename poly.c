@@ -878,7 +878,7 @@ is_integer_expr (
 	for (i = 0; i < n; i++) {
 		switch (p1[i].kind) {
 		case OPERATOR:
-			if (p1[i].token.operatr == DIVIDE)
+			if (p1[i].token.operatr == DIVIDE || IS_FUNCTION(p1[i].token.operatr))
 				return false;
 			break;
 		case CONSTANT:

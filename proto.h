@@ -264,6 +264,7 @@ void elim_loop(token_type *equation, int *np);
 int inverse_function(int op);
 double function_value(int op, double d);
 void replace_part(token_type *equation, int *np, int start, int end, int n);
+void set_part(token_type *equation, int *np, int start, int end, double d);
 void simp_ssub(token_type *equation, int *np, long v, double d, int power_flag, int times_flag, int fc_level);
 void simp_equation(int n);
 void mid_simp_side(token_type *equation, int *np);
@@ -301,6 +302,7 @@ int rationalize(token_type *equation, int *np);
 /* solve.c */
 int solve_espace(int want, int have);
 int solve_sub(token_type *wantp, int wantn, token_type *leftp, int *leftnp, token_type *rightp, int *rightnp);
+int solve_ways(token_type *wantp, int wantn, token_type *leftp, int *leftnp, token_type *rightp, int *rightnp, int n_methods);
 int remove_false_roots(int en, int orig, long v);
 #if LIBRARY
 int strn_case_compare(const char *cp1, const char *cp2, size_t n);

@@ -522,14 +522,33 @@ main(void)
 	expect("Y=sin*cos(X)", "sin", "Y/cos(X)");
 	expect("A*sin(X)=B*cos(X)", "X", "atan(B/A)");
 	expect("C^2=A^2+B^2-2*A*B*cos(X)", "X", "acos((((B - (C^2/B))/A) + (A/B))/2); -1*acos((((B - (C^2/B))/A) + (A/B))/2)");
-	expect("Y=(A+B)/cos(X)+(A+B)*tan(X)", "X", "-2*atan((A - Y + B)/(A + B + Y))");
+	expect("Y=(A+B)/cos(X)+(A+B)*tan(X)", "X", "2*atan((Y - A - B)/(Y + A + B))");
 	expect("sin(2*X)=A*sin(X)", "X", "acos(A/2); -1*acos(A/2); 0; pi");	/* a common factor is no reason to lose roots */
 	expect("sin(X)*cos(X)=0", "X", "pi/2; -1*pi/2; 0; pi");
-	expect("tan(X)^3=sin(2*X)/2", "X", "atan((((5^(1/2)) - 1)/2)^(1/2)); -1*atan((((5^(1/2)) - 1)/2)^(1/2)); 0");
+	expect("tan(X)^3=sin(2*X)/2", "X", "asin(((3 - (5^(1/2)))/2)^(1/2)); pi - asin(((3 - (5^(1/2)))/2)^(1/2)); "
+	    "pi + asin(((3 - (5^(1/2)))/2)^(1/2)); 0; pi; -1*asin(((3 - (5^(1/2)))/2)^(1/2))");
 	expect("sin(X)-cos(X)=1", "X", "pi/2; pi");		/* where tan(X/2) is infinite */
 	expect("A*sin(X)-B*cos(X)=B", "X", "2*atan(B/A); pi");
 	expect("sin(X)^2+sin(X)*cos(X)=1", "X", "pi/4; pi/2; -1*pi/2");
 	expect("(cos(X)+2)*(sin(X)-Y)=0", "X", "asin(Y); pi - asin(Y)");
+	expect("(cos(X)-A)*(sin(X)-Y)=0", "X", "asin(Y); pi - asin(Y); acos(A); -1*acos(A)");	/* each factor might be zero */
+	expect("2*sin(X)*cos(X)-sin(X)-2*cos(X)+1=0", "X", "pi/3; pi/2; -1*pi/3");
+	expect("sin(2*X)^2=A*cos(X)^2", "X",
+	    "asin((A^(1/2))/2); pi - asin((A^(1/2))/2); pi + asin((A^(1/2))/2); -1*asin((A^(1/2))/2); pi/2; -1*pi/2");
+	expect("(exp(X)-2)*(X-3)=0", "X", "3; 0.6931471805599453");
+	expect("2*tan(X)+3*sin(X-pi/4)=2", "X", "acos(-2*(2^(1/2))/3); pi/4; -1*acos(-2*(2^(1/2))/3)");
+	expect("cos(X)*sin(X-pi/4)=sin(2*X)", "X", "pi/2; -1*pi/2; -1*atan(((2^(3/2)) + 1)/7)");
+	expect("(sin(X)+2*sin(X+pi/3))*(cos(3*X)/3+cos(X))=0", "X", "pi/2; -1*pi/2; -1*atan((3^(1/2))/2)");
+	expect("X*exp(X)=2*X", "X", "0.6931471805599453; 0");
+	expect("Y=(sin(X)+cos(X))^3", "X",
+	    "2*atan((((2 - (Y^(2/3)))^(1/2)) + 1)/(1 + (Y^(1/3)))); 2*atan((1 - ((2 - (Y^(2/3)))^(1/2)))/(1 + (Y^(1/3))))");
+	expect("cos(X)/sin(X)=0", "X", "pi/2; -1*pi/2");		/* this is no 1/tan(X) */
+	expect("cos(X)/sin(X)=A*cos(X)", "X", "asin(1/A); pi - asin(1/A); pi/2; -1*pi/2");
+	expect("cos(2*acos(X))=A", "X", "cos(acos(A)/2); -1*cos(acos(A)/2)");	/* more than one period of the cosine */
+	expect("sin(2*asin(X))=1/2", "X", "sin(pi/12); sin(5*pi/12)");
+	expect("tan(3*atan(X))=A", "X", "tan((atan(A) + pi)/3); tan(atan(A)/3); tan((atan(A) - pi)/3)");
+	expect("10^16*sin(X)=1", "X", "asin(1e-16); pi - asin(1e-16)");	/* small, but not zero */
+	expect("Y=X+sin(2)%1", "Y", "X + (sin(2) % 1)");		/* a function is no integer */
 	expect_status("sin(X)=2", "X", MATHO_UNSOLVED);
 	expect_status("Y=sin(X)+X", "X", MATHO_UNSOLVED);
 	expect_derivative("Y=A*sin(B*X)", "X", "A*cos(B*X)*B");

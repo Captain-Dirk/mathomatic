@@ -1023,12 +1023,13 @@ limit_cmd (char *cp)
 		subst_var_with_exp(rhs[i], &n_rhs[i], tlhs, n_tlhs, v);
 	}
 
-/* General limit taking, solve for the limit variable: */
+/* General limit taking, solve for the limit variable, */
+/* but not by substitution, because infinity and signs can't be simplified well enough in such solutions: */
 	debug_string(0, _("Solving..."));
 	want.level = 1;
 	want.kind = VARIABLE;
 	want.token.variable = v;
-	if (solve_sub(&want, 1, lhs[i], &n_lhs[i], rhs[i], &n_rhs[i]) <= 0) {
+	if (solve_ways(&want, 1, lhs[i], &n_lhs[i], rhs[i], &n_rhs[i], 0) <= 0) {
 		error(_("Can't take the limit because solve failed."));
 		return false;
 	}
@@ -1044,7 +1045,7 @@ limit_cmd (char *cp)
 		return false;
 	}
 /* solve back for the original variable: */
-	if (solve_sub(&solved_v, 1, lhs[i], &n_lhs[i], rhs[i], &n_rhs[i]) <= 0) {
+	if (solve_ways(&solved_v, 1, lhs[i], &n_lhs[i], rhs[i], &n_rhs[i], 0) <= 0) {
 		error(_("Can't take the limit because solve failed."));
 		return false;
 	}

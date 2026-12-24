@@ -64,6 +64,14 @@ check "solve for a variable in an exponent" 'n = ln(f/p)/ln(1 + r)' \
 	"`line 'f = p*(1+r)^n' 'solve n' 'list'`"
 check "solve for a variable in a logarithm" 'a = e^p*b' \
 	"`line 'p = ln(a/b)' 'solve a' 'list'`"
+check "a function is no integer" 'y = sin(3) % 1' \
+	"`line 'y = sin(3)%1'`"
+check "sine of a large number" 'y = -0.852200849767' \
+	"`line 'y = sin(x)' 'calculate' '1e22'`"
+check "no wrong limit of exponential functions" 'take the limit because solve failed' \
+	"`line 'y = e^x-e^(2*x)' 'limit x inf'`"
+check "warning about the other factors of a product" 'solutions where another factor is zero were removed' \
+	"`printf '%s\n' '(cos(x)-a)*(sin(x)-y) = 0' 'solve x' | "$MATHO" -q -c 2>&1`"
 check "derivative of ln()" "1/x" \
 	"`line 'y = ln(x)' 'derivative x'`"
 check "derivative with the variable in the exponent" 'ln(a)' \

@@ -254,7 +254,7 @@ replace_part (token_type *equation, int *np, int start, int end, int n)
 /*
  * Set the part of an expression from "start" to "end" to the constant "d".
  */
-static void
+void
 set_part (token_type *equation, int *np, int start, int end, double d)
 {
 	int	n = 0;
@@ -329,7 +329,7 @@ static int
 exact_angle (int op, token_type *p, int len)
 {
 	static const double	angles[] = { 0.0, 2.0, 3.0, 4.0, 6.0 };		/* in units of pi/12 */
-	double			d, d1, numerator, denominator;
+	double			d, d1, d2, numerator, denominator;
 	int			i, n = 0;
 
 	if (approximate_roots || var_count(p, len) || !get_constant(p, len, &d))
@@ -338,7 +338,8 @@ exact_angle (int op, token_type *p, int len)
 		if (i >= ARR_CNT(angles))
 			return 0;
 		d1 = angles[i] * M_PI / 12.0;
-		if (fabs(fabs(d) - ((op == ARCTANGENT) ? tan(d1) : sin(d1))) <= 4.0 * DBL_EPSILON)
+		d2 = (op == ARCTANGENT) ? tan(d1) : sin(d1);
+		if (fabs(fabs(d) - d2) <= 4.0 * DBL_EPSILON * d2)
 			break;
 	}
 	d1 = (d < 0.0) ? -angles[i] : angles[i];
@@ -489,8 +490,8 @@ simp_trig_product (token_type *equation, int *np, int start, int end, int loc)
 		op2 = equation[loc2].token.operatr;
 		if (factors[i].op != factors[j].op)
 			power2 = -power2;
-		if (op1 == SINE && op2 == COSINE && power1 == -power2)
-			new_op = TANGENT;
+		if (op1 == SINE && op2 == COSINE && power1 == -power2 && (power1 > 0.0) == (factors[i].op != DIVIDE))
+			new_op = TANGENT;	/* but cos(x)/sin(x) isn't 1/tan(x), it is zero for pi/2 */
 		else if (op1 == TANGENT && op2 == COSINE && power1 == power2)
 			new_op = SINE;
 		else if (op1 == SINE && op2 == TANGENT && power1 == -power2)
@@ -1322,7 +1323,6 @@ simpb_side (
 #endif
 }
 
-#if	!LIBRARY
 /*
  * Convert expressions with any algebraic fractions into a single simple fraction.
  * Used by the fraction command.
@@ -1364,7 +1364,6 @@ simple_frac_side (
 	simpb_side(equation, np, true, false, 2);	/* Added for thoroughness, making sure everything is uf_power()ed. */
 	fractions_and_group(equation, np);
 }
-#endif
 
 /*
  * This is the slow and thorough simplify of the simplify command.
@@ -2128,8 +2127,9 @@ calc (
 		d = function_value(op2, *k1p);
 		if (isnan(d))
 			return false;
-		if (IS_ANGLE(op2) && fabs(d) < fabs(*k1p) * small_epsilon)
-			d = 0.0;		/* pi is not exact as a number */
+/* pi is not exact as a number, but don't make something else zero for that: */
+		if (IS_ANGLE(op2) && fabs(d) < min(fabs(*k1p), 10000.0) * small_epsilon)
+			d = 0.0;
 		*k1p = d;
 		break;
 	default:
