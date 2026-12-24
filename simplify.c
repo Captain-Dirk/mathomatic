@@ -60,7 +60,6 @@ organize (
 	}
 #endif
 	if (*np <= 0 || (*np & 1) == 0) {
-		printf("Bad expression size = %d.\n", *np);
 		error_bug("Internal error: organize() called with bad expression size.");
 	}
 	if (*np > n_tokens) {
