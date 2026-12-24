@@ -75,6 +75,9 @@ static int poly_solve(long v);
 static int g_of_f(int op, token_type *operandp, token_type *side1p, int *side1np, token_type *side2p, int *side2np);
 static int flip(token_type *side1p, int *side1np, token_type *side2p, int *side2np);
 static int solve_by_method(int method, long v, token_type *leftp, int *leftnp, token_type *rightp, int *rightnp);
+static int start_samples(sampler_type *s, int en, int n_fixed);
+static int next_sample(sampler_type *s);
+static int test_root(int en, approx_type root, var_value_type *values, int n_values);
 
 #define	SOLVE_METHODS	7	/* number of ways to solve an equation if the normal one fails */
 #define	METHOD_WORK	2000000	/* effort limit of each in the library, those that work rarely need a tenth of that */
@@ -685,13 +688,15 @@ zero_simp:
 					if (op == TIMES) {
 						qtries = 0;	/* might be quadratic after removing solution */
 						success = 2;
+						if (v != V_SUBST && v != V_SINE && v != V_COSINE) {
 #if	!SILENT
-						fprintf(gfp, _("Removing possible solution: \""));
-						list_proc(b1, 1, false);
-						fprintf(gfp, " = 0\".\n");
+							fprintf(gfp, _("Removing possible solution: \""));
+							list_proc(b1, 1, false);
+							fprintf(gfp, " = 0\".\n");
 #else
-						warning(_("Possible solution 0 for the solve variable was removed."));
+							warning(_("Possible solution 0 for the solve variable was removed."));
 #endif
+						}
 					} else {
 						debug_string(1, _("Juggling..."));
 						uf_flag = true;
@@ -1452,13 +1457,50 @@ remove_factor (token_type *leftp, int *leftnp, token_type *rightp, int *rightnp,
 	}
 }
 
-#if	LIBRARY
 /*
- * Store the solutions for which a function of an angle is zero, as additional ones of the equation.
+ * Return true if the equation, of which the right side is zero, holds for these values of V_SINE and V_COSINE,
+ * whatever the values of the other variables are.
+ */
+static int
+holds_at_angle (token_type *leftp, int leftn, double sine, double cosine)
+{
+	sampler_type	s;
+	approx_type	root;
+	int		i, en, result, passed = 0;
+
+	en = next_espace();
+	blt(lhs[en], leftp, leftn * sizeof(token_type));
+	n_lhs[en] = leftn;
+	rhs[en][0] = zero_token;
+	n_rhs[en] = 1;
+	s.values[0].v = V_SINE;
+	s.values[1].v = V_COSINE;
+	s.n_values = 2;
+	if (start_samples(&s, en, 2)) {
+		root.value = sine;
+		s.values[1].d.value = cosine;
+		root.error = s.values[1].d.error = 0.0;
+		for (i = 0; i < 40 && next_sample(&s); i++) {
+			result = test_root(en, root, s.values, s.n_values);
+			if (result == ROOT_FAILS) {
+				passed = 0;
+				break;
+			}
+			passed += (result == ROOT_HOLDS);
+		}
+	}
+	n_lhs[en] = 0;
+	n_rhs[en] = 0;
+	return passed >= 4;
+}
+
+/*
+ * There are more solutions, where the function "op" of the angle is zero. The library stores them.
  */
 static void
 add_solution (long v, short_type *angle, int op)
 {
+#if	LIBRARY
 	token_type	want;
 	int		en;
 
@@ -1474,8 +1516,10 @@ add_solution (long v, short_type *angle, int op)
 	want.token.variable = v;
 	if (solve_sub(&want, 1, lhs[en], &n_lhs[en], rhs[en], &n_rhs[en]) > 0)
 		other_solutions[n_other_solutions++] = en;
-}
+#else
+	warning(_("Possible solutions where the sine or cosine is zero were removed."));
 #endif
+}
 
 /*
  * Solve an equation with sines and cosines, see substitute_angles(), for a function of the angle.
@@ -1485,6 +1529,7 @@ add_solution (long v, short_type *angle, int op)
  *	3: t = tan(a), with sin(a) = t*cos(a) and cos(a)^2 = 1/(1+t^2)
  *	4: t = tan(a/2), with sin(a) = 2*t/(1+t^2) and cos(a) = (1-t^2)/(1+t^2), this always works
  * With the first three, an odd power of the other function remains, unless that cancels out.
+ * The tangent is infinite at one angle, so this might be another solution.
  * If successful, the left side is the function of the angle, and the right side does not contain it.
  *
  * Return true if successful.
@@ -1494,20 +1539,20 @@ solve_for_angle (int way, long v, token_type *leftp, int *leftnp, token_type *ri
 {
 	short_type	angle;
 	token_type	want;
-	int		side, n, op;
-	int		zero = 0;	/* a function that solves the equation if it is zero */
+	int		side, n, op, rv;
+	int		zeros[4], n_zeros = 0;	/* functions that solve the equation where they are zero */
 
 	if (!substitute_angles(v, leftp, leftnp, rightp, rightnp, &angle))
 		return false;
 	for (side = 0; side < 2; side++) {
-		if (remove_factor(leftp, leftnp, rightp, rightnp, side ? V_COSINE : V_SINE)) {
-			zero = side ? COSINE : SINE;
-#if	LIBRARY
-			add_solution(v, &angle, zero);
-#else
-			warning(_("Possible solutions where the sine or cosine is zero were removed."));
-#endif
-		}
+		if (remove_factor(leftp, leftnp, rightp, rightnp, side ? V_COSINE : V_SINE))
+			zeros[n_zeros++] = side ? COSINE : SINE;
+	}
+	if (n_zeros && !found_var(leftp, *leftnp, V_SINE) && !found_var(leftp, *leftnp, V_COSINE)) {
+/* nothing is left of the equation, for example of sin(x)*cos(x) = 0 */
+		op = zeros[--n_zeros];
+		way = 0;
+		goto solved;
 	}
 	want.level = 1;
 	want.kind = VARIABLE;
@@ -1522,15 +1567,19 @@ solve_for_angle (int way, long v, token_type *leftp, int *leftnp, token_type *ri
 		replace_even_powers(leftp, leftnp, V_SINE, MINUS, V_COSINE, 1.0);
 		break;
 	case 3:
+		if (holds_at_angle(leftp, *leftnp, 1.0, 0.0))
+			zeros[n_zeros++] = COSINE;
 		n = 0;
 		put_variable(scratch, &n, V_SUBST, 1);
 		put_operator(scratch, &n, TIMES, 1);
 		put_variable(scratch, &n, V_COSINE, 1);
 		subst_var_with_exp(leftp, leftnp, scratch, n, V_SINE);
-		expand_side(leftp, leftnp, false);
+		expand_side(leftp, leftnp, true);	/* (t*cos(a))^2 as well */
 		replace_even_powers(leftp, leftnp, V_COSINE, PLUS, V_SUBST, -1.0);
 		break;
 	default:
+		if (holds_at_angle(leftp, *leftnp, 0.0, -1.0))
+			zeros[n_zeros++] = SINE;
 		n = 0;
 		put_one_and_square(scratch, &n, MINUS, V_SUBST, 2);
 		put_operator(scratch, &n, DIVIDE, 1);
@@ -1545,17 +1594,18 @@ solve_for_angle (int way, long v, token_type *leftp, int *leftnp, token_type *ri
 		subst_var_with_exp(leftp, leftnp, scratch, n, V_SINE);
 		break;
 	}
-	if (zero && !found_var(leftp, *leftnp, V_SINE) && !found_var(leftp, *leftnp, V_COSINE) && !found_var(leftp, *leftnp, V_SUBST)) {
-/* nothing is left of the equation, for example of sin(x)*cos(x) = 0 */
-		op = zero;
-		way = 0;
-	} else if (!found_var(leftp, *leftnp, want.token.variable)) {
+	if (!found_var(leftp, *leftnp, want.token.variable))
 		return false;
-	} else if (solve_recurse(&want, 1, leftp, leftnp, rightp, rightnp) <= 0
-	    || found_var(rightp, *rightnp, V_SINE) || found_var(rightp, *rightnp, V_COSINE) || found_var(rightp, *rightnp, V_SUBST))
+	rv = solve_recurse(&want, 1, leftp, leftnp, rightp, rightnp);
+	if (rv <= 0 || found_var(rightp, *rightnp, V_SINE) || found_var(rightp, *rightnp, V_COSINE) || found_var(rightp, *rightnp, V_SUBST))
 		return false;
+	if (rv > 1)
+		zeros[n_zeros++] = op;		/* the solution 0 was removed */
 /* The substitution makes long terms, of which something like (y^2)^.5 may remain if these are simplified: */
 	simpa_repeat_side(rightp, rightnp, false, false);
+solved:
+	while (n_zeros > 0)
+		add_solution(v, &angle, zeros[--n_zeros]);
 	*leftnp = 0;
 	put_expression(leftp, leftnp, angle.p, angle.n, 3);
 	put_operation(leftp, leftnp, DIVIDE, (way == 4) ? 2.0 : 1.0, 2);
@@ -2525,10 +2575,26 @@ eval_expr (
 }
 
 /*
+ * Return the sum of the sizes of all terms of a sum, 0 if it is something else.
+ */
+static double
+size_of_terms (token_type *p, int n, var_value_type *values, int n_values)
+{
+	part_type	terms[MAX_PARTS];
+	double		size = 0.0;
+	int		i, n_terms;
+
+	n_terms = split_parts(p, 0, n, PLUS, MINUS, terms);
+	for (i = 0; i < n_terms && n_terms > 1; i++)
+		size += fabs(eval_expr(&p[terms[i].start], terms[i].end - terms[i].start, values, n_values).value);
+	return size;
+}
+
+/*
  * Evaluate the difference of both sides of an equation with the solve variable,
  * which comes first in "values", set to "d".
  *
- * Return the size of both sides in "*sizep".
+ * Return the size of both sides in "*sizep". If one is zero, that is the size of the terms of the other.
  */
 static approx_type
 eval_difference (int en, approx_type d, var_value_type *values, int n_values, double *sizep)
@@ -2539,6 +2605,10 @@ eval_difference (int en, approx_type d, var_value_type *values, int n_values, do
 	left = eval_expr(lhs[en], n_lhs[en], values, n_values);
 	right = eval_expr(rhs[en], n_rhs[en], values, n_values);
 	*sizep = fabs(left.value) + fabs(right.value);
+	if (n_rhs[en] == 1 && rhs[en][0].kind == CONSTANT && rhs[en][0].token.constant == 0.0)
+		*sizep = max(*sizep, size_of_terms(lhs[en], n_lhs[en], values, n_values));
+	else if (n_lhs[en] == 1 && lhs[en][0].kind == CONSTANT && lhs[en][0].token.constant == 0.0)
+		*sizep = max(*sizep, size_of_terms(rhs[en], n_rhs[en], values, n_values));
 	return eval_operator(left, MINUS, right);
 }
 

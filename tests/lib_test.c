@@ -376,7 +376,7 @@ main(void)
 		"Y=A*sin(X)+B*cos(X)", "Y=sin(X)*cos(X)", "Y=cos(2*X)+sin(X)", "Y=sin(X+A)+sin(X)", "Y=sin(X)^2-cos(X)^2",
 		"Y=sin(X)^2+A*cos(X)", "Y=(A+B)/cos(X)+(A+B)*tan(X)", "Y=sin(X)/(1+cos(X))", "Y=tan(X)+1/tan(X)",
 		"Y=exp(sin(X))", "Y=sin(exp(X))", "Y=sin(sin(X))+cos(sin(X))", "Y=(A^2+B^2-2*A*B*cos(X))^.5",
-		"Y=A*tan(X)-B*A^2/cos(X)^2", "Y=cos(asin(X/2))", "Y=tan(acos(X/2))*A", "Y=sin(X-pi/2)*cos(A+pi)", NULL
+		"Y=A*tan(X)-B*A^2/cos(X)^2", "Y=A*sin(X)^2+B*sin(X)*cos(X)", "Y=cos(asin(X/2))", "Y=tan(acos(X/2))*A", "Y=sin(X-pi/2)*cos(A+pi)", NULL
 	};
 #ifndef	_WIN32
 	static const struct itimerval	every_millisecond = { { 0, 1000 }, { 0, 1000 } }, never = { { 0, 0 }, { 0, 0 } };
@@ -495,6 +495,8 @@ main(void)
 	expect("exp(X)-2=0", "X", "0.6931471805599453");
 	expect("0=normcdf(X)-1/3", "X", "norminv(1/3)");
 	expect("cos(X)=0", "X", "pi/2; -1*pi/2");
+	expect("X^.5-A-B=0", "X", "(A + B)^2 ?");
+	expect("X^2-A*X-B=0", "X", "(A + ((A^2 + (4*B))^(1/2)))/2; (A - ((A^2 + (4*B))^(1/2)))/2");
 
 	/* the variable is in several exponents or logarithms */
 	expect("A*exp(K*X)=B*exp(L*X)", "X", "ln(B/A)/(K - L)");
@@ -523,6 +525,11 @@ main(void)
 	expect("Y=(A+B)/cos(X)+(A+B)*tan(X)", "X", "-2*atan((A - Y + B)/(A + B + Y))");
 	expect("sin(2*X)=A*sin(X)", "X", "acos(A/2); -1*acos(A/2); 0; pi");	/* a common factor is no reason to lose roots */
 	expect("sin(X)*cos(X)=0", "X", "pi/2; -1*pi/2; 0; pi");
+	expect("tan(X)^3=sin(2*X)/2", "X", "atan((((5^(1/2)) - 1)/2)^(1/2)); -1*atan((((5^(1/2)) - 1)/2)^(1/2)); 0");
+	expect("sin(X)-cos(X)=1", "X", "pi/2; pi");		/* where tan(X/2) is infinite */
+	expect("A*sin(X)-B*cos(X)=B", "X", "2*atan(B/A); pi");
+	expect("sin(X)^2+sin(X)*cos(X)=1", "X", "pi/4; pi/2; -1*pi/2");
+	expect("(cos(X)+2)*(sin(X)-Y)=0", "X", "asin(Y); pi - asin(Y)");
 	expect_status("sin(X)=2", "X", MATHO_UNSOLVED);
 	expect_status("Y=sin(X)+X", "X", MATHO_UNSOLVED);
 	expect_derivative("Y=A*sin(B*X)", "X", "A*cos(B*X)*B");
@@ -572,6 +579,14 @@ main(void)
 	for (i = 1; i < 200; i++)
 		sprintf(text + strlen(text), "+A%d", i);
 	check("200 variables", solve(text, "A7") == MATHO_OK);
+	strcpy(text, "Y=sin(X*(A0");
+	for (i = 1; i < 98; i++)
+		sprintf(text + strlen(text), "+A%d", i);
+	strcat(text, "))+cos(X*(A0");
+	for (i = 1; i < 98; i++)
+		sprintf(text + strlen(text), "+A%d", i);
+	strcat(text, "))");
+	check("large angle", solve(text, "X") == MATHO_OK);
 	memset(text, '(', 99);
 	strcpy(text + 99, "A");
 	for (i = 0; i < 99; i++)

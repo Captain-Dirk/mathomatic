@@ -829,14 +829,13 @@ min_level (
 
 /*
  * Append an expression to another one, with its lowest level of parentheses set to "level".
- * This makes sure that there is still space for a few of the other tokens below.
  */
 void
 put_expression (token_type *equation, int *np, token_type *p, int n, int level)
 {
 	int	i;
 
-	if (*np + n + 10 > n_tokens)
+	if (*np + n > n_tokens)
 		error_huge();
 	level -= min_level(p, n);
 	for (i = 0; i < n; i++) {
@@ -848,6 +847,8 @@ put_expression (token_type *equation, int *np, token_type *p, int n, int level)
 void
 put_operator (token_type *equation, int *np, int op, int level)
 {
+	if (*np >= n_tokens)
+		error_huge();
 	equation[*np].level = level;
 	equation[*np].kind = OPERATOR;
 	equation[(*np)++].token.operatr = op;
@@ -856,6 +857,8 @@ put_operator (token_type *equation, int *np, int op, int level)
 void
 put_constant (token_type *equation, int *np, double d, int level)
 {
+	if (*np >= n_tokens)
+		error_huge();
 	equation[*np].level = level;
 	equation[*np].kind = CONSTANT;
 	equation[(*np)++].token.constant = d;
@@ -864,6 +867,8 @@ put_constant (token_type *equation, int *np, double d, int level)
 void
 put_variable (token_type *equation, int *np, long v, int level)
 {
+	if (*np >= n_tokens)
+		error_huge();
 	equation[*np].level = level;
 	equation[*np].kind = VARIABLE;
 	equation[(*np)++].token.variable = v;
