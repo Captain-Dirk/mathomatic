@@ -1,9 +1,9 @@
 /*
  * Regression test of the Mathomatic symbolic math library.
  *
- * Checks what a program embedding the library relies on: exact results,
- * no silently misread input, no wrong roots, an undamaged equation after
- * a failure, a limit on the effort, and no side effects on the process.
+ * Checks what a program embedding the library relies on: exact results, no silently
+ * misread input, no wrong roots, clear errors, a limit on the effort, results that
+ * stay valid, and no side effects on the process.
  *
  * Usage: lib_test, exits 0 if all checks pass.
  * See lib_test.sh, which compiles and runs this.
@@ -12,8 +12,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 #include <signal.h>
 #include <locale.h>
+#ifndef	_WIN32
+#include <sys/time.h>
+#endif
 #include "mathomatic.h"
 
 static int	failures;
@@ -32,49 +36,216 @@ check(const char *name, int ok)
 	}
 }
 
-/* Run one library call and copy its output or error message to result[]. */
-static int
-run(int parse, const char *input)
-{
-	char	buf[1000];
-	char	*output = NULL;
-	int	rv;
-
-	snprintf(buf, sizeof(buf), "%s", input);
-	rv = parse ? matho_parse(buf, &output) : matho_process(buf, &output);
-	snprintf(result, sizeof(result), "%s", output ? output : "");
-	if (rv && output)
-		free(output);
-	return rv;
-}
-
-static int
-parse(const char *input)
-{
-	matho_clear();
-	return run(1, input);
-}
-
-/* Parse a relation, run up to two commands, and compare the last output. */
 static void
-expect(const char *relation, const char *command1, const char *command2, const char *expected)
+add(const char *text)
+{
+	size_t	len = strlen(result);
+
+	snprintf(result + len, sizeof(result) - len, "%s", text);
+}
+
+/* Return the number of a variable. */
+static int
+find(const matho_relation *r, const char *variable)
+{
+	int	i;
+
+	for (i = 0; i < matho_variable_count(r) && strcmp(matho_variable_name(r, i), variable) != 0; i++)
+		;
+	return i;
+}
+
+/*
+ * Solve a relation, and set result[] to all roots or the error message.
+ * Conditional roots get a "?".
+ */
+static matho_status
+solve(const char *relation, const char *variable)
+{
+	matho_error		error;
+	matho_relation		*r = matho_relation_new(relation, NULL, &error);
+	const matho_expression	*e;
+
+	result[0] = '\0';
+	if (r) {
+		for (e = matho_solve(r, find(r, variable), &error); e; e = matho_next(e)) {
+			if (result[0])
+				add("; ");
+			add(matho_text(e));
+			if (matho_conditional(e))
+				add(" ?");
+		}
+	}
+	if (error.status)
+		add(error.message);
+	matho_relation_free(r);
+	return error.status;
+}
+
+static void
+expect(const char *relation, const char *variable, const char *expected)
 {
 	char	name[500];
-	int	ok;
 
-	snprintf(name, sizeof(name), "%s; %s; %s", relation, command1 ? command1 : "-", command2 ? command2 : "-");
-	ok = parse(relation);
-	if (ok && command1)
-		ok = run(0, command1);
-	if (ok && command2)
-		ok = run(0, command2);
-	check(name, ok && strcmp(result, expected) == 0);
+	snprintf(name, sizeof(name), "%s for %s", relation, variable);
+	check(name, solve(relation, variable) == MATHO_OK && strcmp(result, expected) == 0);
 }
 
 static void
-reject(const char *relation)
+expect_status(const char *relation, const char *variable, matho_status status)
 {
-	check(relation, !parse(relation) && result[0]);
+	char	name[500];
+
+	snprintf(name, sizeof(name), "%s for %s is status %d", relation, variable, status);
+	check(name, solve(relation, variable) == status && result[0]);
+}
+
+/* Check the code of the first root. */
+static void
+expect_code(const char *relation, const char *variable, matho_language language, const char *expected)
+{
+	matho_error		error;
+	matho_relation		*r = matho_relation_new(relation, NULL, &error);
+	const char		*code = matho_code(matho_solve(r, find(r, variable), &error), language, NULL, &error);
+	char			name[500];
+
+	snprintf(result, sizeof(result), "%s", code ? code : error.message);
+	snprintf(name, sizeof(name), "code of %s for %s", relation, variable);
+	check(name, code && strcmp(code, expected) == 0);
+	matho_relation_free(r);
+}
+
+/* Check the derivative of the right side of "Y=...". */
+static void
+expect_derivative(const char *relation, const char *variable, const char *expected)
+{
+	matho_error		error;
+	matho_relation		*r = matho_relation_new(relation, NULL, &error);
+	const matho_expression	*e = matho_derivative(matho_solve(r, 0, &error), find(r, variable), &error);
+	char			name[500];
+
+	snprintf(result, sizeof(result), "%s", e ? matho_text(e) : error.message);
+	snprintf(name, sizeof(name), "derivative of %s by %s", relation, variable);
+	check(name, e && strcmp(result, expected) == 0);
+	matho_relation_free(r);
+}
+
+/* Check the value of the first root, "x" are the values of all variables. */
+static void
+expect_value(const char *relation, const char *variable, const double *x, double expected)
+{
+	matho_error		error;
+	matho_relation		*r = matho_relation_new(relation, NULL, &error);
+	const matho_expression	*e = matho_solve(r, find(r, variable), &error);
+	double			d = matho_value(e, x);
+	char			name[500];
+
+	snprintf(result, sizeof(result), "%.17g from %s", d, e ? matho_text(e) : error.message);
+	snprintf(name, sizeof(name), "%s for %s is %g", relation, variable, expected);
+	check(name, e && (isnan(expected) ? isnan(d) : fabs(d - expected) <= 1e-12 * fabs(expected)));
+	matho_relation_free(r);
+}
+
+/* Check that all roots are marked as conditional. */
+static void
+expect_conditional(const char *relation, const char *variable)
+{
+	char	name[500], *cp;
+	int	ok = (solve(relation, variable) == MATHO_OK);
+
+	for (cp = result; ok && (cp = strstr(cp, "; ")); cp++)
+		ok = (cp[-1] == '?');
+	snprintf(name, sizeof(name), "%s for %s is conditional", relation, variable);
+	check(name, ok && result[strlen(result)-1] == '?');
+}
+
+static int
+is_near(double a, double b, double tolerance)
+{
+	return fabs(a - b) <= tolerance * (1.0 + fabs(a));
+}
+
+/*
+ * Check a relation "Y=..." numerically with positive and negative values, wherever its right side is real:
+ * the solution for Y, one of the roots for each other variable, and all derivatives must be right.
+ * Variables without a formula are left out.
+ */
+static void
+expect_values(const char *relation)
+{
+	matho_error		error;
+	matho_relation		*r = matho_relation_new(relation, NULL, &error);
+	const matho_expression	*residual = matho_residual(r, &error), *solution = matho_solve(r, 0, &error);
+	const matho_expression	*root, *roots[10], *derivative[10];
+	double			x[10], y, d, step;
+	unsigned long		seed = 1;
+	int			i, j, k, n = matho_variable_count(r), points = 0, ok = (solution != NULL && n <= 10);
+
+	for (i = 1; ok && i < n; i++) {
+		roots[i] = matho_solve(r, i, &error);
+		derivative[i] = matho_derivative(solution, i, &error);
+		snprintf(result, sizeof(result), "derivative by %s: %s", matho_variable_name(r, i), error.message);
+		ok = (derivative[i] != NULL);
+	}
+	for (k = 0; ok && k < 400; k++) {
+		for (j = 1; j < n; j++) {
+			seed = (seed * 1103515245UL + 12345UL) & 0x7fffffffUL;
+			x[j] = (double) ((seed >> 8) % 4000 + 1) / 800.0;
+			if ((k & 1) && ((seed >> 24) & 1))
+				x[j] = -x[j];
+		}
+		x[0] = 0.0;
+		y = -matho_value(residual, x);
+		if (!(fabs(y) > 1e-6 && fabs(y) < 1e6))
+			continue;
+		points++;
+		x[0] = y;
+		snprintf(result, sizeof(result), "Y = %s is %g instead of %g", matho_text(solution), matho_value(solution, x), y);
+		ok = is_near(y, matho_value(solution, x), 1e-6);
+		for (i = 1; ok && i < n; i++) {
+			for (root = roots[i]; root && !is_near(x[i], matho_value(root, x), 1e-6); root = matho_next(root))
+				;
+			if (root == NULL && roots[i]) {
+				snprintf(result, sizeof(result), "no root is %s = %g at Y = %g, the first is %s",
+				    matho_variable_name(r, i), x[i], y, matho_text(roots[i]));
+				ok = 0;
+				break;
+			}
+			d = x[i];
+			step = 1e-5 * fabs(d);
+			x[i] = d + step;
+			y = matho_value(solution, x);
+			x[i] = d - step;
+			y = (y - matho_value(solution, x)) / (2.0 * step);
+			x[i] = d;
+			d = matho_value(derivative[i], x);
+			if (fabs(y) < 1e4 && !is_near(y, d, 1e-2)) {	/* NaN if too near to the edge */
+				snprintf(result, sizeof(result), "derivative by %s: %s is %g instead of %g",
+				    matho_variable_name(r, i), matho_text(derivative[i]), d, y);
+				ok = 0;
+			}
+			y = x[0];
+		}
+	}
+	if (ok && points < 20) {
+		snprintf(result, sizeof(result), "only %d points", points);
+		ok = 0;
+	}
+	check(relation, ok);
+	matho_relation_free(r);
+}
+
+/* Check that a text is refused with this status and position. */
+static void
+reject(const char *relation, matho_status status, int position)
+{
+	static const char	*const names[] = { "P", "A", "B", "C", NULL };
+	matho_error		error;
+	matho_relation		*r = matho_relation_new(relation, names, &error);
+
+	snprintf(result, sizeof(result), "status %d, position %d, %s", error.status, error.position, error.message);
+	check(relation, r == NULL && error.status == status && error.position == position && error.message[0]);
+	matho_relation_free(r);
 }
 
 static void
@@ -83,87 +254,276 @@ host_handler(int sig)
 	(void) sig;
 }
 
+static void
+abort_handler(int sig)
+{
+	(void) sig;
+	matho_abort();
+}
+
 int
 main(void)
 {
-	static const char	*hang = "Y=(((B*365)*(S)^0.5)/((B-S)*(D/365)))";
-	const char		*comma_locales[] = { "de_DE.UTF-8", "de_DE.utf8", "fr_FR.UTF-8", "de_DE", NULL };
+	static const char	*const signs[] = {
+		"Y=(A-B)/(B-A)^.5", "Y=(A-B)^3*(B-A)^1.5", "Y=(A-B)^2*(B-A)^P", "Y=(A-B)^-1*(B-A)^P",
+		"Y=(-(-A)^3)^1.5", "Y=(-(1.25-A)*(-B)^3)^.5", "Y=(-(-A)^5*A^2)^2.5", "Y=(-2*(-3*A)^3)^1.5",
+		"Y=(-A)^4*A^.5*B", "Y=(-A)^3*A^.5*B", "Y=A^2*(-A)^.5*B", "Y=(-A*B)^2*(A*B)^.5",
+		"Y=(C-2+0.1/A)^1.5", "Y=(1.25*A/(C+A)-1/C)^1.5", "Y=(D*A-2*A)^.5/((B-C)*3/A)",
+		"Y=(A*B)^.5", "Y=(A/B)^.5", "Y=(A*A)^.5", "Y=-exp((A*B)^.5)", "Y=(-A*(B-.5))^.5", "Y=(A*B)^-1*(-(A*B))^.5",
+		"Y=A^2.5+2+S", "Y=S-A^2.5", "Y=2-A^2.5*S", "Y=S/(1-A^3.5)", "Y=-A^2.5", "Y=S*(-A)^2.5", "Y=(S-A)^1.75*(2-S)",
+		"Y=(1-A)^(5/6)-S", "Y=A^1.5*(S-1)", "Y=(B/A+B+A)*(A^3*(-A)^(2/3)+C)",
+		"Y=(A^(1/3))^(1/3)", "Y=(A-B)^.5/(B-A)^(1/3)", "Y=B*(A-3)^(-1/5)", NULL
+	};
+#ifndef	_WIN32
+	static const struct itimerval	every_millisecond = { { 0, 1000 }, { 0, 1000 } }, never = { { 0, 0 }, { 0, 0 } };
+#endif
+	static const char	*const large = "Y=(((B*365)*(S)^0.5)/((B-S)*(D/365)))";
+	static const char	*const comma_locales[] = { "de_DE.UTF-8", "de_DE.utf8", "fr_FR.UTF-8", "de_DE", NULL };
+	static const char	*const odd_names[] = { "E", "ALL", "INF", "sign", "i", "e", "Pi", "A_1", NULL };
+	static const char	*const odd_code[] = { "x[0]", "x[1]", "x[2]", "x[3]", "x[4]", "x[5]", "x[6]", "x[7]", NULL };
+	static const char	*const twice[] = { "A", "B", "A", NULL };
+	static const char	*const invalid[] = { "A", "2B", NULL };
+	static const char	*const e_names[] = { "O", "e", "x", NULL };
+	const char		*long_names[3] = { NULL };
+	static char		text[8000];
+	double			x[8];
+	matho_error		error;
+	matho_relation		*r, *r2;
+	const matho_expression	*e, *e2;
+	const char		*code;
 	int			i;
 
 	signal(SIGFPE, host_handler);
-	if (!matho_init())
-		return 2;
-	check("signal handler of the program is kept", signal(SIGFPE, SIG_DFL) == host_handler);
 
-	/* input that used to be misread */
-	reject("P=1 234.50+A");
-	reject("P=A*1.2.3");
-	reject("P=A;B=C");
-	reject("P=A\nB=C");
-	reject("P=A*(+inflation)");
-	expect("P=2A (B) 3\n", NULL, NULL, "P = 6*A*B");
-	expect("P=3 -4;", NULL, NULL, "P = -1");
+	/* input that must not be misread */
+	reject("P=1 234.50+A", MATHO_SYNTAX, 4);
+	reject("P=A*1.2.3", MATHO_SYNTAX, 7);
+	reject("P=A;B=C", MATHO_SYNTAX, 4);
+	reject("P=A\nB=C", MATHO_SYNTAX, 4);
+	reject("P=A=B", MATHO_SYNTAX, 3);
+	reject("P= ", MATHO_SYNTAX, 3);
+	reject("A+B", MATHO_SYNTAX, 3);
+	reject("", MATHO_SYNTAX, 0);
+	reject("P=(A+B", MATHO_SYNTAX, 6);
+	reject("P=A+B)", MATHO_SYNTAX, 5);
+	reject("P=A+*B", MATHO_SYNTAX, 4);
+	reject("P=A+/-B", MATHO_SYNTAX, 4);
+	reject("P=#1", MATHO_SYNTAX, 2);
+	reject("P=A+log(B)", MATHO_SYNTAX, 4);
+	reject("P=A+foo(B)", MATHO_SYNTAX, 4);
+	reject("P=A+BC*2", MATHO_UNKNOWN_VARIABLE, 4);
+	reject("P=A+b", MATHO_UNKNOWN_VARIABLE, 4);
+	reject("P=A+inf", MATHO_UNKNOWN_VARIABLE, 4);
+	expect("P=2A (B) 3\n", "P", "6*A*B");
+	expect("P=3 -4;", "P", "-1");
+	expect("P==A", "P", "A");
+	r = matho_relation_new("A=B", twice, &error);
+	check("variable twice in the list", r == NULL && error.status == MATHO_BAD_ARGUMENT);
+	r = matho_relation_new("A=1", invalid, &error);
+	check("invalid variable name", r == NULL && error.status == MATHO_BAD_ARGUMENT);
+	check("missing text", matho_relation_new(NULL, NULL, &error) == NULL && error.status == MATHO_BAD_ARGUMENT);
+
+	/* any name can be a variable, and any name can be used in the code */
+	r = matho_relation_new("E=ALL*INF+sign*i-e/Pi+A_1", odd_names, &error);
+	snprintf(result, sizeof(result), "%s", error.message);
+	check("odd names", r != NULL && matho_variable_count(r) == 8 && matho_variable_used(r, 7));
+	code = matho_code(matho_solve(r, 5, &error), MATHO_C, odd_code, &error);
+	snprintf(result, sizeof(result), "%s", code ? code : error.message);
+	check("names for the code", code && strcmp(code, "(x[6]*((x[1]*x[2]) + (x[3]*x[4]) + x[7] - x[0]))") == 0);
+	matho_relation_free(r);
 
 	/* exact numbers */
-	expect("P=100000000000003-100000000000000", NULL, NULL, "P = 3");
-	expect("P=0.1234567890123456*A", NULL, NULL, "P = 0.1234567890123456*A");
-	expect("P=0.1234567890123456*A", "code c", NULL, "P = (0.1234567890123456*A);");
-	expect("P=0.7*A", "code c", NULL, "P = (7.0*A/10.0);");
+	expect("P=100000000000003-100000000000000", "P", "3");
+	expect("P=0.1234567890123456*A", "P", "0.1234567890123456*A");
+	expect_code("P=0.1234567890123456*A", "P", MATHO_C, "(0.1234567890123456*A)");
+	expect_code("P=0.7*A", "P", MATHO_C, "(7.0*A/10.0)");
 
 	/* roots */
-	expect("P=(A^2-B^2)/(A-B)", "solve verifiable A", NULL, "A = P - B");
-	expect("Y=((365*(D-A))^2-4)/(365*(D-A)-2)", "solve verifiable D", NULL, "D = A + (Y/365) - (2/365)");
-	check("a root that is only valid for Y < 2*S is kept", parse("Y=((A/2+D^2)^2-S^2)/(A/2+D^2-S)")
-	    && run(0, "solve verifiable D") && strstr(result, "*sign)") && strstr(result, "sign0"));
-	check("two signs that are always opposite are tied together", parse("Y=((B^2-C^2)/(B-C))^2*C")
-	    && run(0, "solve verifiable B") && strstr(result, "sign") && !strstr(result, "sign0"));
-	check("both valid roots are kept despite cancellation", parse("Y=(A+D-365*365)*(D+B)*(S-365)")
-	    && run(0, "solve verifiable D") && strstr(result, "sign"));
-	expect("Y=(X-5)^2", "solve verifiable X", NULL, "X = ((Y^(1/2))*sign) + 5");
-	expect("X^4=A*X", "solve verifiable X", NULL, "X = A^(1/3)");
-	check("removed root is reported", matho_warning() != NULL);
+	expect("P=(A^2-B^2)/(A-B)", "A", "P - B");
+	expect("Y=((365*(D-A))^2-4)/(365*(D-A)-2)", "D", "A + (Y/365) - (2/365)");
+	expect("Y=(X-A)^2", "X", "(Y^(1/2)) + A; A - (Y^(1/2))");
+	expect("X^2=A", "X", "A^(1/2); -1*(A^(1/2))");
+	expect("X^4=A*X", "X", "A^(1/3); 0");
+	expect("P=M+K*(Q/V)^.5", "Q", "(((M - P)/K)^2)*V ?");
+	expect("Y=|X|", "X", "Y ?; -1*Y ?");
+	check("both roots that are only valid for Y < 2*S are kept", solve("Y=((A/2+D^2)^2-S^2)/(A/2+D^2-S)", "D") == MATHO_OK
+	    && strstr(result, "; ") != NULL);
+	expect_status("Y=(X^.5+1)*0+2", "X", MATHO_NO_SOLUTION);
+	expect_status("X=X", "X", MATHO_ANY_VALUE);
+	expect_status("X=X+1", "X", MATHO_NO_SOLUTION);
+	expect_status("X^2=-4", "X", MATHO_UNSOLVED);
+	expect_status("A*X^2=B*X^7+X*C", "X", MATHO_UNSOLVED);
+	expect_status("Y=X%3", "X", MATHO_UNSOLVED);
 
-	/* signs of roots */
-	expect("Y=(A-B)/(B-A)^.5", "simplify", NULL, "Y = -1*((B - A)^(1/2))");
-	expect("Y=(-((-X)^3))^1.5", "simplify", NULL, "Y = X^(9/2)");
+	/* functions */
+	expect("F=S*(1+R)^T", "T", "ln(F/S)/ln(1 + R)");
+	expect("F=S*exp((R-Q)*T)", "R", "(ln(F/S)/T) + Q");
+	expect("Y=ln(X)", "X", "e^Y");
+	expect("Y=LN(EXP(X))", "X", "Y");
+	expect("Y=ln (X)*exp  (2)", "X", "e^(Y/e^2)");
+	expect("Y=ln*exp (X)+exp", "ln", "(Y - exp)/e^X");
+	expect("Y=exp(2*ln(X))", "Y", "X^2 ?");
+	expect("Y=CBRT(X)", "X", "Y^3");
+	expect("Y=sqrt(X)", "X", "Y^2 ?");
+	expect("Y=abs(X)*ln(1)", "Y", "0");
+	expect_code("Y=A^B*exp(C)", "B", MATHO_C, "(log(Y/exp(C))/log(A))");
+	expect_code("Y=X^5", "X", MATHO_C, "copysign(pow(fabs(Y), (1.0/5.0)), Y)");
+	expect_code("Y=ln(X)", "Y", MATHO_PYTHON, "math.log(X)");
+	expect_code("Y=exp(X)", "Y", MATHO_JAVA, "Math.exp(X)");
+	expect_derivative("Y=A^X", "X", "A^X*ln(A)");
+	expect_derivative("Y=X^X", "X", "X^X*(ln(X) + 1)");
+	expect_derivative("Y=A*ln(B*X)", "X", "A/X");
+	expect_derivative("Y=exp(-X^2)", "X", "-2*X/(e^(X^2))");
+	expect_derivative("Y=X^2+(2-2)^.5", "X", "2*X");
+	expect_derivative("Y=(A*B)^.5*X", "X", "(A*B)^(1/2)");
+	solve("Y=ln(B-2)/(D-D)^-1", "B");
+	check("no NaN in results", strstr(result, "nan") == NULL);
+
+	/* the sign of a root is easily lost if factors are negative */
+	for (i = 0; signs[i]; i++)
+		expect_values(signs[i]);
+	expect("Y=A^2.5+S", "A", "(Y - S)^(2/5)");
+
+	/* what is displayed, coded or calculated is what was checked, not something simplified further */
+	x[0] = 0.0;
+	x[1] = 1.0;
+	x[2] = -32.0;
+	expect_value("O=K*abs(Q)^0.8", "O", x, 16.0);
+	expect_value("O=K*(Q^2)^(1/5)", "O", x, 4.0);
+	expect_code("O=K*abs(Q)^0.8", "O", MATHO_C, "(K*pow(fabs(Q), (4.0/5.0)))");
+	x[1] = -8.0;
+	expect_value("O=(A^(4/3))^(1/3)", "O", x, pow(16.0, 1.0 / 3.0));
+	expect_value("O=sqrt(1.25-3)-X", "O", x, NAN);
+	solve("O=A+(1-5)^0.25", "O");
+	check("no imaginary numbers in results", strchr(result, 'i') == NULL);
+	r = matho_relation_new("O=exp(ln(X))", NULL, &error);
+	check("residual where the relation is not real", isnan(matho_value(matho_residual(r, &error), x)));
+	matho_relation_free(r);
+
+	/* roots that are false only in some places */
+	expect_conditional("O=sqrt(X)-100//10", "X");
+	expect_conditional("O=abs(X)+100//10", "X");
+	expect_conditional("O=abs(X)+Y//Y", "X");
+	expect_conditional("O=sqrt(5000*X)+X+5000", "X");
+	expect_conditional("O=X+sqrt(X)-100", "X");
+	expect_conditional("sqrt(X)=A+50000", "X");
+	expect("O=X^2-Y//Y", "X", "((Y//Y) + O)^(1/2); -1*(((Y//Y) + O)^(1/2))");
+	expect("O=X-sqrt(X*X)", "X", "O/2 ?");
+	expect_status("abs(X)=X", "X", MATHO_UNSOLVED);
+	expect("O=(integers%1)+A", "O", "(integers % 1) + A");
+
+	/* large input */
+	strcpy(text, "O=(1+R1)");
+	for (i = 2; i <= 16; i++)
+		sprintf(text + strlen(text), "*(1+R%d)", i);
+	check("product of 16 factors", solve(text, "O") == MATHO_OK && strcmp(result, "(1 + R1)*(1 + R2)*") > 0);
+	check("one of 16 factors", solve(text, "R1") == MATHO_OK && result[strlen(result)-1] != '?');
+	strcpy(text, "O=A0");
+	for (i = 1; i < 200; i++)
+		sprintf(text + strlen(text), "+A%d", i);
+	check("200 variables", solve(text, "A7") == MATHO_OK);
+	memset(text, '(', 99);
+	strcpy(text + 99, "A");
+	for (i = 0; i < 99; i++)
+		strcat(text, "+B)*C");
+	strcat(text, "=O");
+	check("99 nested parentheses", solve(text, "O") == MATHO_OK);
+	memset(text, '(', 1000);
+	text[1000] = 'A';
+	text[1001] = '\0';
+	for (i = 0; i < 1000; i++)
+		strcat(text, "+B)*C");
+	strcat(text, "=O");
+	check("1000 nested parentheses", solve(text, "O") == MATHO_TOO_LARGE);
+	expect_status("O=+inf", "O", MATHO_SYNTAX);
 
 	/* code */
-	check("ten factorials in C", parse("P=A!+B!+C!+D!+F!+G!+H!+J!+K!+M!") && run(0, "code c")
-	    && !strstr(result, "factorial") && strstr(result, "tgamma(M + 1.0)"));
-	expect("P=A!", "code python", NULL, "P = math.gamma(A + 1.0)");
-	expect("P=A^(2/3)", "code python", NULL, "P = (abs(A)**(2.0/3.0))");
+	expect_code("O=A!+B!+C!+D!+E!+F!+G!+H!+I!", "O", MATHO_C, "(tgamma(A + 1.0) + tgamma(B + 1.0) + tgamma(C + 1.0)"
+	    " + tgamma(D + 1.0) + tgamma(E + 1.0) + tgamma(F + 1.0) + tgamma(G + 1.0) + tgamma(H + 1.0) + tgamma(I + 1.0))");
+	expect_code("O=A!", "O", MATHO_PYTHON, "math.gamma(A + 1.0)");
+	expect_code("O=A^(2/3)", "O", MATHO_PYTHON, "(abs(A)**(2.0/3.0))");
+	r = matho_relation_new("O=A!", NULL, &error);
+	check("no factorial in Java", matho_code(matho_solve(r, 0, &error), MATHO_JAVA, NULL, &error) == NULL
+	    && error.status == MATHO_BAD_ARGUMENT);
+	memset(text, 'n', 500);
+	text[500] = '\0';
+	long_names[0] = "o";
+	long_names[1] = text;
+	code = matho_code(matho_solve(r, 0, &error), MATHO_C, long_names, &error);
+	check("long names in the code", code && strlen(code) == strlen("tgamma( + 1.0)") + 500);
+	matho_relation_free(r);
+	r = matho_relation_new("O=exp(x)*e", e_names, &error);
+	snprintf(text, sizeof(text), "O=%s", matho_text(matho_solve(r, 0, &error)));
+	matho_relation_free(r);
+	r = matho_relation_new(text, e_names, &error);
+	x[1] = 10.0;
+	x[2] = 2.0;
+	snprintf(result, sizeof(result), "%s", text);
+	check("text with a variable called e", is_near(matho_value(matho_solve(r, 0, &error), x), 10.0 * exp(2.0), 1e-12));
+	matho_relation_free(r);
 
-	/* a failure leaves the equation as it was, whatever the reason */
-	check("unsolvable", parse("A*X^2=B*X^7+X*C") && !run(0, "solve verifiable X"));
-	check("equation kept when unsolvable", run(0, "list") && strcmp(result, "A*X^2 = (B*X^7) + (X*C)") == 0);
-	check("unverifiable", parse("P=M+K*(Q/V)^.5") && !run(0, "solve verifiable Q"));
-	check("equation kept when unverifiable", run(0, "list") && strcmp(result, "P = M + (K*((Q/V)^(1/2)))") == 0);
+	/* several relations at the same time, results stay valid */
+	r = matho_relation_new("P=A*B", NULL, &error);
+	r2 = matho_relation_new("X=(Y-Z)/2", NULL, &error);
+	e = matho_solve(r, 1, &error);
+	e2 = matho_solve(r2, 2, &error);
+	matho_cleanup();
+	snprintf(result, sizeof(result), "%s, %s", matho_text(e), matho_text(e2));
+	check("results are kept", strcmp(result, "P/B, Y - (2*X)") == 0);
+	x[0] = 12.0;
+	x[2] = 3.0;
+	check("value", matho_value(e, x) == 4.0);
+	e = matho_residual(r, &error);
+	x[1] = 5.0;
+	snprintf(result, sizeof(result), "%s = %g", matho_text(e), matho_value(e, x));
+	check("residual", strcmp(result, "P - (A*B) = -3") == 0);
+	e = matho_derivative(e, 1, &error);
+	check("derivative of the residual", e && matho_value(e, x) == -3.0);
+	check("invalid variable number", matho_solve(r, 3, &error) == NULL && error.status == MATHO_BAD_ARGUMENT
+	    && matho_solve(r, -1, &error) == NULL && matho_variable_name(r, 3) == NULL && !matho_variable_used(r, -1));
+	check("no relation", matho_solve(NULL, 0, &error) == NULL && matho_residual(NULL, NULL) == NULL
+	    && matho_derivative(NULL, 0, NULL) == NULL && matho_code(NULL, MATHO_C, NULL, NULL) == NULL && isnan(matho_value(NULL, x)));
+	matho_relation_free(r);
+	check("other relation is not affected", matho_solve(r2, 1, &error) && error.status == MATHO_OK && error.message[0] == '\0');
 
-	/* effort limit */
-	matho_limit(500000);
-	check("effort limit", parse(hang) && !run(0, "solve verifiable S") && strcmp(result, "Effort limit exceeded.") == 0);
-	check("equation kept at effort limit", run(0, "list") && strncmp(result, "Y = ", 4) == 0);
-	check("previous effort limit", matho_limit(0) == 500000);
-	matho_limit(1000000);
-	check("effort limit while factoring", parse("P=(1+A)*(1+B)*(1+C)*(1+D)*(1+F)*(1+G)*(1+H)*(1+J)*(1+K)*(1+M)*(1+N)*(1+Q)")
-	    && !run(0, "solve verifiable A") && strcmp(result, "Effort limit exceeded.") == 0);
-	matho_limit(0);
+	/* effort limit and abort */
+	matho_limit(3000);
+	expect_status(large, "S", MATHO_LIMIT);
+	check("previous effort limit", matho_limit(0) == 3000);
+#ifndef	_WIN32
+	signal(SIGALRM, abort_handler);
+	setitimer(ITIMER_REAL, &every_millisecond, NULL);
+	r = matho_relation_new(large, NULL, &error);
+	for (i = 0; i < 1000; i++) {
+		if (matho_solve(r, find(r, "S"), &error) == NULL)
+			break;
+	}
+	setitimer(ITIMER_REAL, &never, NULL);
+	snprintf(result, sizeof(result), "status %d after %d calls", error.status, i);
+	check("abort", error.status == MATHO_ABORTED);
+	matho_relation_free(r);
+#endif
 	matho_abort();
-	expect("P=A+B", "solve verifiable A", NULL, "A = P - B");
+	expect("P=A+B", "A", "P - B");
+	matho_limit(40000000);
 
 	/* the locale of the program doesn't matter */
 	for (i = 0; comma_locales[i] && setlocale(LC_ALL, comma_locales[i]) == NULL; i++)
 		;
 	if (comma_locales[i]) {
-		expect("P=2.5*A+1.25e-3", "code c", NULL, "P = ((5.0*A/2.0) + (1.0/800.0));");
-		expect("P=0.1234567890123456*A", "code c", NULL, "P = (0.1234567890123456*A);");
-		reject("P=A*2,5");
+		expect_code("P=2.5*A+1.25e-3", "P", MATHO_C, "((5.0*A/2.0) + (1.0/800.0))");
+		expect("P=0.1234567890123456*A", "P", "0.1234567890123456*A");
+		reject("P=A*2,5", MATHO_SYNTAX, 5);
 	} else {
 		printf("skipped: no locale with a decimal comma installed\n");
 	}
 
-	matho_clear();
-	free_mem();
+	check("version", strncmp(matho_version(), "2.", 2) == 0);
+	check("signal handler of the program is kept", signal(SIGFPE, SIG_DFL) == host_handler);
+	matho_relation_free(r2);
+	matho_relation_free(NULL);
+	matho_cleanup();
+	matho_cleanup();
 	if (failures)
 		printf("%d library tests FAILED.\n", failures);
 	else

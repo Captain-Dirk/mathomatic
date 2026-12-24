@@ -110,10 +110,12 @@ extern int		uno;
 
 extern int		previous_return_value;
 extern sign_array_type	sign_array;
+#if	!LIBRARY
 extern FILE		*default_out;
 extern FILE		*gfp;
 extern char		*gfp_filename;
 extern int		gfp_append_flag;
+#endif
 extern jmp_buf		jmp_save;
 extern int		eoption;
 extern int		test_mode;
@@ -123,14 +125,14 @@ extern int		echo_input;
 extern volatile int	abort_flag;
 extern unsigned long	work_done;
 extern unsigned long	work_limit;
-extern int		pull_number;
 extern int		security_level;
 extern int		repeat_flag;
 extern int		show_usage;
 extern int		point_flag;
 
-extern char		*result_str;
-extern int		result_en;
+extern int		error_position;
+extern int		fixed_variables;
+extern int		exact_names;
 extern const char	*error_str;
 extern const char	*warning_str;
 

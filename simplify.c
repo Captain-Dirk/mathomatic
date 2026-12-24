@@ -347,6 +347,7 @@ simp_ssub (
 	} while (power_flag && factor_power(equation, np));
 }
 
+#if	!LIBRARY
 /*
  * Quickly and very basically simplify an equation space.
  * No factoring is done.
@@ -363,6 +364,7 @@ simp_equation (
 		simp_loop(rhs[n], &n_rhs[n]);
 	}
 }
+#endif
 
 /*
  * For quick, mid-range simplification of an equation side.
@@ -377,6 +379,7 @@ mid_simp_side (
 	simp_ssub(equation, np, 0L, 1.0, true, true, 6);
 }
 
+#if	!LIBRARY
 /*
  * For quick, mid-range simplification of an equation space.
  * Trivial factoring is done.
@@ -393,6 +396,7 @@ mid_simp_equation (
 		mid_simp_side(rhs[n], &n_rhs[n]);
 	}
 }
+#endif
 
 /*
  * This function is the mid-range simplifier used by the solver.
@@ -411,6 +415,7 @@ simps_side (
 	} while (super_factor(equation, np, 0));
 }
 
+#if	!LIBRARY
 /*
  * This function is used by the factor command.
  */
@@ -441,6 +446,7 @@ simpv_equation (
 		simpv_side(rhs[n], &n_rhs[n], v);
 	}
 }
+#endif
 
 /*
  * Factor out and simplify imaginary constants in an equation side.
@@ -503,6 +509,7 @@ calc_simp (token_type *equation, int *np)
 	approximate_roots = false;
 }
 
+#if	!LIBRARY
 /*
  * Approximate an equation side for the approximate command.
  */
@@ -520,6 +527,26 @@ approximate (token_type *equation, int *np)
 		approximate_roots = false;
 	}
 }
+#endif
+
+#if	LIBRARY
+/*
+ * Only remove unneeded parentheses and operations with constants like 0 + x and 1*x,
+ * and convert x^-y to 1/(x^y).
+ * Unlike all other simplifying functions, this never splits or combines roots.
+ */
+void
+simp_trivial (token_type *equation, int *np)
+{
+	do {
+		do {
+			do {
+				organize(equation, np);
+			} while (combine_constants(equation, np, false));
+		} while (elim_k(equation, np));
+	} while (simp2_power(equation, np));
+}
+#endif
 
 /*
  * Try to eliminate imaginary units (i#) from an equation side by converting
@@ -590,6 +617,7 @@ simp_i (token_type *equation, int *np)
 	return rv;
 }
 
+#if	!LIBRARY
 /*
  * Combine all like denominators.
  */
@@ -602,6 +630,7 @@ simp_divide (token_type *equation, int *np)
 		} while (factor_constants(equation, np, 1));
 	} while (factor_divide(equation, np, 0L, 0.0));
 }
+#endif
 
 /*
  * Combine all like denominators containing variable "v".
@@ -733,6 +762,7 @@ simpb_side (
 #endif
 }
 
+#if	!LIBRARY
 /*
  * Convert expressions with any algebraic fractions into a single simple fraction.
  * Used by the fraction command.
@@ -774,6 +804,7 @@ simple_frac_side (
 	simpb_side(equation, np, true, false, 2);	/* Added for thoroughness, making sure everything is uf_power()ed. */
 	fractions_and_group(equation, np);
 }
+#endif
 
 /*
  * This is the slow and thorough simplify of the simplify command.
@@ -987,6 +1018,7 @@ simpa_repeat (
 	}
 }
 
+#if	!LIBRARY
 /*
  * This routine is used by the fraction command.
  * It repeats the simplification until the smallest expression is achieved,
@@ -1015,6 +1047,7 @@ simple_frac_repeat_side (
 		}
 	}
 }
+#endif
 
 /*
  * Commonly used quick simplify routine that doesn't factor.
@@ -2315,6 +2348,9 @@ elim_sign (token_type *equation, int *np)
 								equation[j].token.constant = 1.0;
 								modified = true;
 							} else if (equation[j].kind == CONSTANT
+#if	LIBRARY						/* matho_value() and the code are NaN for the wrong sign in (-1*x)^(2/5) */
+							    && denominator <= 3.0
+#endif
 							    && equation[j].token.constant < 0.0) {
 								equation[j].token.constant = -equation[j].token.constant;
 								modified = true;

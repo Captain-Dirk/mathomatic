@@ -119,6 +119,9 @@ George Gesslein II, P.O. Box 224, Lansing, NY  14882-0224  USA.
 # define getcwd _getcwd
 # define access _access
 # define chdir _chdir
+#elif	LIBRARY		/* these are not in ISO C, see parse.c */
+# define strncasecmp strn_case_compare
+# define strcasecmp str_case_compare
 #endif
 
 #if !defined _cdecl && !defined _WIN32

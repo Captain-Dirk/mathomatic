@@ -24,6 +24,7 @@ George Gesslein II, P.O. Box 224, Lansing, NY  14882-0224  USA.
 
 #include "includes.h"
 
+#if	!LIBRARY
 /*
  * Convert doubles x and y from rectangular coordinates to polar coordinates.
  *
@@ -140,6 +141,7 @@ do_repeat:
 		goto do_repeat;
 	return true;
 }
+#endif
 
 /*
  * Approximate roots of complex numbers in an equation side:

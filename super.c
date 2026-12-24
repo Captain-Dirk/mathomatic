@@ -115,6 +115,8 @@ group_proc (
  * Basically simplify, then convert non-integer constants in an equation side to fractions,
  * when exactly equal to simple fractions.
  * Also groups algebraic fraction denominators with group_proc() above.
+ * The library doesn't simplify here, because that might change where the expression is real,
+ * and its results have been checked numerically before.
  *
  * Return true if any fractions were created.
  */
@@ -123,7 +125,11 @@ fractions_and_group (token_type *equation, int *np)
 {
 	int	rv = false;
 
+#if	LIBRARY
+	organize(equation, np);
+#else
 	elim_loop(equation, np);
+#endif
 	if (fractions_display) {
 		rv = make_fractions(equation, np);
 	}
@@ -131,6 +137,7 @@ fractions_and_group (token_type *equation, int *np)
 	return rv;
 }
 
+#if	!LIBRARY
 /*
  * This function is the guts of the display command.
  * Makes an equation space ready for display.
@@ -154,6 +161,7 @@ make_fractions_and_group (
 	}
 	return rv;
 }
+#endif
 
 /*
  * Efficiently combine algebraic fractions added together

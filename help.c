@@ -25,6 +25,8 @@ George Gesslein II, P.O. Box 224, Lansing, NY  14882-0224  USA.
  */
 
 #include "includes.h"
+
+#if	!LIBRARY	/* This comments out this whole file if compiling as the symbolic math library. */
 #include "license.h"	/* the current software license for Mathomatic */
 
 #define	CMD_REQUIRED_NCHARS	4	/* Only type this many characters to run a Mathomatic command. */
@@ -49,9 +51,7 @@ typedef	struct {
 static com_type const com_list[] = {
 /*	command name,	alternate name,		function,		usage,							information */
 {	"approximate",	NULL,			approximate_cmd,	"[equation-number-ranges]",				"Approximate all numerical values in equation spaces.", "\"repeat approximate\" approximates more, like calculate." },
-#if	!LIBRARY
 {	"calculate",	NULL,			calculate_cmd,		"[\"factor\"] [equation-number-range] [variable iterations]",	"Temporarily plug in values for variables and approximate well.", "\"repeat calculate\" repeatedly prompts for any input." },
-#endif
 {	"clear",	NULL,			clear_cmd,		"[equation-number-ranges]",				"Delete expressions stored in memory so equation spaces can be reused.", "Tip: Use \"clear all\" to quickly restart Mathomatic." },
 {	"code",		NULL,			code_cmd,		"[\"c\" or \"java\" or \"python\" or \"integer\"] [equation-number-ranges]",	"Output C, Java, or Python code for the specified equations.", "Related commands: simplify, optimize, and variables" },
 {	"compare",	NULL,			compare_cmd,		"[\"symbolic\" \"approx\"] equation-number [\"with\" equation-number]",	"Compare two equation spaces for mathematical equivalence.", "This command may be preceded with \"repeat\" for full simplify." },
@@ -86,9 +86,7 @@ static com_type const com_list[] = {
 #if	READLINE || EDITLINE
 {	"push",		NULL,			push_cmd,		"[equation-number-ranges or text-to-push]",		"Push equation spaces or text into readline history for editing.", "Available only if readline is enabled." },
 #endif
-#if	!LIBRARY
 {	"quit",		"exit",			quit_cmd,		"[exit-value]",						"Terminate this program without saving." },
-#endif
 #if	!SECURE
 {	"read",		NULL,			read_cmd,		"[file-name or directory]",				"Display/change directory, or read in a text file as if it was typed in.", "\"repeat read\" will read in a file repeatedly until failure." },
 #endif
@@ -102,9 +100,7 @@ static com_type const com_list[] = {
 {	"simplify",	NULL,			simplify_cmd,		"[\"sign\" \"symbolic\" \"quick[est]\" \"fraction\"] [equation-number-ranges]",	"Completely simplify expressions.", "This command may be preceded with \"repeat\" for full simplify." },
 {	"solve",	NULL,			solve_cmd,		"[\"verify\" or \"verifiable\"] [equation-number-range] [\"for\"] expression",	"Solve the specified equations for a variable or for zero.", "The verify options check all returned solutions for correctness." },
 {	"sum",		NULL,			sum_cmd,		"variable start end [step-size]",			"Compute the summation as variable goes from start to end.", "Related command: product" },
-#if	!LIBRARY
 {	"tally",	NULL,			tally_cmd,		"[\"average\"] [equation-number-ranges]",		"Add entries, specified and prompted for, showing total." },
-#endif
 {	"taylor",	NULL,			taylor_cmd,		"[\"nosimplify\"] variable order point",		"Compute the Taylor series expansion of the current expression." },
 {	"unfactor",	"expand",		unfactor_cmd,		"[\"count\" \"fraction\" \"quick\" \"power\"] [equation-number-range]",	"Algebraically expand (multiply out) expressions." },
 {	"variables",	NULL,			variables_cmd,		"[\"c\" \"java\" \"integer\" \"count\"] [equation-number-ranges]",	"Show all variable names used within the specified expressions.", "Related command: code" },
@@ -121,7 +117,6 @@ char const *const example_strings[] = {
 	"pause\n",
 	"repeat echo -\n",
 	"; Example 2:\n",
-#if	!LIBRARY
 	"; Here the calculate command is used to plug values into a solved formula.\n",
 	"; A common temperature conversion formula (from \"help conversions\"):\n",
 	"fahrenheit = (9*celsius/5) + 32\n",
@@ -136,7 +131,6 @@ char const *const example_strings[] = {
 	"pause\n",
 	"repeat echo -\n",
 	"; Example 3:\n",
-#endif
 	"; Expand the following to polynomial form, then refactor and differentiate:\n",
 	"(x+y+z)^3\n",
 	"expand count ; Expand and count the resulting number of terms:\n",
@@ -244,9 +238,6 @@ process_parse (int n, char *cp)
 	int		i;
 	char		*cp1, *ep;
 	int		equals_flag = false;
-#if	LIBRARY
-	int		previous_repeat_flag;
-#endif
 	int		rv;
 	int		op = 0;
 	static int	last_autocalc_en = -1;
@@ -420,15 +411,8 @@ process_parse (int n, char *cp)
 					n_lhs[n] = 1;
 					/* make it the current equation and run the calculate command on it */
 					cur_equation = n;
-#if	LIBRARY
-					previous_repeat_flag = repeat_flag;
-					repeat_flag = true;		/* act like the calculate command does */
-					rv = approximate_cmd("");	/* display an approximation even when using the Symbolic Math Library, unless autocalc is false */
-					repeat_flag = previous_repeat_flag;
-#else
 					debug_string(0, _("Calculating..."));
 					rv = calculate_cmd((char *)"");		/* display the approximation */
-#endif
 					/* Keep the current input until next autocalc, then delete if "set autodelete". */
 					i = last_autocalc_en;
 					if (autodelete && i >= 0 && i < n_equations) {
@@ -691,7 +675,6 @@ do_repeat:
 			}
 #endif
 			remove_trailing_spaces(buf2);
-			pull_number = 1;
 			show_usage = true;
 			repeat_flag = our_repeat_flag;
 /* execute the command by calling the command function */
@@ -705,7 +688,7 @@ do_repeat:
 			}
 			gfp_filename = NULL;
 #endif
-#if	!SILENT && !LIBRARY
+#if	!SILENT
 			if (!rv) {
 				if (show_usage && debug_level >= 0) {
 					printf("Command usage: %s %s\n", com_list[i].name, com_list[i].usage);
@@ -746,16 +729,13 @@ display_process (
 
 	if (cp == NULL)
 		return false;
-#if	!LIBRARY
 	error_str = NULL;
 	warning_str = NULL;
-#endif
 	len = strlen(cp);
 	if (len > 0)
 		len--;
 	nlt = (cp[len] == '\n');
 	input_column = 0;
-#if	!SILENT || !LIBRARY
 	if (!quiet_mode) {
 		set_color(3);		/* blue prompt */
 		input_column = printf("%d%s", cur_equation + 1, html_flag ? HTML_PROMPT_STR : PROMPT_STR);
@@ -769,7 +749,6 @@ display_process (
 		if (!nlt)
 			printf("\n");
 	}
-#endif
 	if (gfp != stdout && gfp != stderr) {
 		if (html_flag == 2) {
 			set_color(3);
@@ -975,9 +954,7 @@ help_cmd (char *cp)
 intro:
 		/* default help text: */
 		SP("Mathomatic is a Computer Algebra System (CAS) and calculator program.");
-#if	!LIBRARY
 		SP("Type \"help options\" for a list of shell command-line startup options.");
-#endif
 		SP("For helpful interactive examples, \"help examples\". For news, \"help news\".");
 		SP("Type \"help equations\" for help with entering expressions and equations.");
 		SP("Type \"help all\" for a summary of all commands or \"help usage\" just for syntax.");
@@ -1049,14 +1026,12 @@ next_argument:
 			display_startup_message(gfp);
 			goto next_space;
 		}
-#if	!LIBRARY
 		if (strncasecmp(cp, "options", cp1 - cp) == 0) {
 			underline_title(EP("Help startup options:"));
 			EP("In the Mathomatic application, these options can be applied, upon invocation:\n");
 			usage(gfp);
 			goto next_space;
 		}
-#endif
 		if (strncasecmp(cp, "examples", cp1 - cp) == 0) {
 			return read_examples(example_strings);
 		}
@@ -1260,7 +1235,6 @@ next_argument:
 				EP("Color mode is currently turned off.");
 			}
 
-#if	!LIBRARY
 			SP("\nIn the Mathomatic application,");
 			EP("color mode is toggled by the -c option on the shell command-line, like this:\n");
 
@@ -1278,7 +1252,6 @@ next_argument:
 			SP("turn on color and bold color mode for the current session.  \"set no bold\"");
 			SP("restores dim colors and \"set no color\" always turns color mode off.");
 			EP("When Mathomatic exits, these settings are lost, unless \"set save\" was entered.");
-#endif
 			goto next_space;
 		}
 		if (is_all(cp)) {
@@ -1310,4 +1283,6 @@ next_space:
 	cp = skip_comma_space(cp1);
 	goto next_argument;
 }
+#endif
+
 #endif

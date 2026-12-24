@@ -27,7 +27,8 @@ George Gesslein II, P.O. Box 224, Lansing, NY  14882-0224  USA.
 #define	MAX_RAISE_POWER	20	/* Maximum number of times to increase power in solve function. */
 
 #define	MAX_BRANCH_SIGNS	4	/* Maximum number of sign variables handled in remove_false_roots(). */
-#define	MAX_BRANCH_VARS		100	/* Maximum number of variables handled in remove_false_roots(). */
+#define	MAX_BRANCH_VARS		MAX_VARS	/* Maximum number of variables handled in remove_false_roots(). */
+#define	MAX_BRANCH_CONSTANTS	8	/* Maximum number of constants near which solutions are tried. */
 #define	BRANCH_SAMPLES		4000	/* Maximum number of points at which each solution is tried. */
 #define	BRANCH_FAILURES		100	/* Number of points at which a solution has to fail to be removed. */
 #define	BRANCH_WORK		3000000	/* Maximum number of tokens to evaluate in remove_false_roots(). */
@@ -42,6 +43,32 @@ typedef struct {		/* a variable and its numerical value */
 	approx_type	d;
 } var_value_type;
 
+typedef struct {		/* source of reproducible random points at which solutions are tried */
+	var_value_type	values[MAX_BRANCH_VARS+1];	/* the solve variable comes first, then the sign variables of the solution */
+	int		n_values;
+	char		exponent[MAX_BRANCH_VARS+1];	/* true if the variable is part of an exponent */
+	int		n_fixed;	/* number of solve and sign variables */
+	int		given;		/* index in values[] of the variable the equation is solved for, or 0 */
+	token_type	*given_p;	/* the expression that variable is equal to */
+	int		given_n;
+	double		constants[MAX_BRANCH_CONSTANTS];	/* sizes of constants of the equation */
+	int		n_constants;
+	double		wanted;		/* the value of the solve variable, if this point was calculated from it, or NaN */
+	int		positive;	/* true if all random values are positive */
+	int		count;		/* number of points used so far */
+	unsigned long	seed;
+	double		work;		/* number of tokens evaluated so far */
+} sampler_type;
+
+/* return values of test_root(): */
+enum {
+	ROOT_FAILS = -1,	/* certainly not a solution */
+	ROOT_UNKNOWN = 0,	/* can't be decided because of rounding errors */
+	ROOT_HOLDS = 1,		/* solves the equation accurately */
+	ROOT_LIKELY = 2,	/* solves the equation as far as can be told */
+	ROOT_NOT_REAL = 3	/* the equation has no real value there */
+};
+
 static int solve_recurse(token_type *wantp, int wantn, token_type *leftp, int *leftnp, token_type *rightp, int *rightnp);
 static int increase(double d, long v);
 static int poly_solve(long v);
@@ -53,6 +80,7 @@ static int	prev_n1, prev_n2;
 
 static int	last_int_var = 0;
 
+#if	!LIBRARY
 /*
  * Solve using equation spaces.	 Almost always displays a message.
  *
@@ -71,14 +99,12 @@ solve_espace (
 	int	rv = 0;		/* solve_sub() return value */
 
 	if (want == have || !equation_space_is_equation(have)) {
-#if	LIBRARY || !HELP
+#if	!HELP
 		error(_("Solving requires an equation."));
 #else
 		error(_("Please enter an equation to solve, or a command like \"help\"."));
 #endif
-#if	!LIBRARY
 		printf(_("Solve failed for equation space #%d.\n"), have + 1);
-#endif
 		return false;
 	}
 	blt(save_save, jmp_save, sizeof(jmp_save));
@@ -105,14 +131,13 @@ solve_espace (
 	}
 	blt(jmp_save, save_save, sizeof(jmp_save));
 	if (rv <= 0) {
-#if	!LIBRARY
 		printf(_("Solve failed for equation space #%d.\n"), have + 1);
-#endif
 	} else {
 		debug_string(0, _("Solve successful:"));
 	}
 	return(rv > 0);
 }
+#endif
 
 /*
  * Main Mathomatic symbolic solve routine.
@@ -171,11 +196,6 @@ solve_sub (
 	if (i != 0) {
 		longjmp(jmp_save, i);
 	}
-#if	LIBRARY
-	if (rv <= 0 && error_str == NULL) {
-		error(_("Unable to solve for the variable."));
-	}
-#endif
 	return rv;
 }
 
@@ -214,7 +234,7 @@ solve_recurse (
 	prev_n1 = 0;
 	prev_n2 = 0;
 	if (*leftnp <= 0 || *rightnp <= 0) {
-#if	LIBRARY || !HELP
+#if	!HELP
 		error(_("Solving requires an equation."));
 #else
 		error(_("Please enter an equation to solve, or a command like \"help\"."));
@@ -1562,6 +1582,8 @@ flip (
 	return true;
 }
 
+static int	out_of_range;	/* set to true if a number got too large or too small in eval_operator() */
+
 /*
  * Numerically evaluate one operator for eval_expr() below.
  *
@@ -1597,7 +1619,7 @@ eval_operator (approx_type a, int op, approx_type b)
 		if (op == DIVIDE)
 			break;
 		d = r.value - floor(r.value);
-		if (min(d, 1.0 - d) <= r.error + DBL_EPSILON * fabs(r.value))
+		if (a.error + b.error > 0.0 && min(d, 1.0 - d) <= r.error + DBL_EPSILON * fabs(r.value))
 			r.error = INFINITY;	/* too close to a jump */
 		else
 			r.error = 0.0;
@@ -1615,7 +1637,11 @@ eval_operator (approx_type a, int op, approx_type b)
 	case POWER:
 		d = 1.0;
 		if (a.value < 0.0 && fmod(b.value, 1.0) != 0.0) {
-			if (f_to_fraction(b.value, &numerator, &denominator) && fmod(denominator, 2.0) == 1.0) {
+			if (f_to_fraction(b.value, &numerator, &denominator) && fmod(denominator, 2.0) == 1.0
+#if	LIBRARY						/* matho_value() and the code are NaN for these */
+			    && (fmod(numerator, 2.0) != 0.0 || denominator <= 3.0)
+#endif
+			    ) {
 				/* odd roots of negative numbers are real */
 				if (fmod(numerator, 2.0) != 0.0)
 					d = -1.0;
@@ -1647,7 +1673,10 @@ eval_operator (approx_type a, int op, approx_type b)
 		}
 		break;
 	}
-	r.error += 4.0 * DBL_EPSILON * fabs(r.value);
+	r.error += 4.0 * DBL_EPSILON * fabs(r.value) + DBL_MIN;	/* DBL_MIN is for underflow */
+	if ((isinf(r.value) || (r.value == 0.0 && op >= TIMES && op <= POWER && op != MODULUS && op != IDIVIDE))
+	    && isfinite(a.value) && isfinite(b.value) && a.value != 0.0 && (op == POWER || b.value != 0.0))
+		out_of_range = true;
 	return r;
 }
 
@@ -1679,7 +1708,7 @@ eval_expr (
 			}
 			return d;
 		}
-		d.error = DBL_EPSILON * fabs(d.value);
+		d.error = (fmod(d.value, 1.0) == 0.0) ? 0.0 : DBL_EPSILON * fabs(d.value);
 		return d;
 	}
 	level = min_level(p1, n);
@@ -1720,8 +1749,7 @@ eval_difference (int en, approx_type d, var_value_type *values, int n_values, do
 /*
  * Test if a number solves an equation, given the values of all other variables.
  *
- * Return 1 if it does, -1 if it certainly doesn't, 0 if unknown,
- * or 2 if the equation has no real value there.
+ * Returns one of the ROOT_* values above.
  */
 static int
 test_root (int en, approx_type root, var_value_type *values, int n_values)
@@ -1729,16 +1757,22 @@ test_root (int en, approx_type root, var_value_type *values, int n_values)
 	approx_type	diff, near_root, near_diff[2];
 	double		size, ratio;
 	int		i, j;
-	int		result = 0, real = false, r;
+	int		result = ROOT_UNKNOWN, real = false, inexact, r;
 
+	out_of_range = false;
 	diff = eval_difference(en, root, values, n_values, &size);
 	if (isfinite(diff.value) && diff.error <= .01 * size) {
 		if (fabs(diff.value) <= 8.0 * diff.error)
-			return 1;
-		return (fabs(diff.value) > 100.0 * diff.error && fabs(diff.value) > 1.0e-9 * size) ? -1 : 0;
+			return (diff.error <= 1.0e-7 * size) ? ROOT_HOLDS : ROOT_LIKELY;
+		return (fabs(diff.value) > 100.0 * diff.error && fabs(diff.value) > 1.0e-9 * size) ? ROOT_FAILS : ROOT_UNKNOWN;
 	}
 	if (diff.value == 0.0 && size == 0.0)
-		return 1;
+		return ROOT_LIKELY;
+#if	LIBRARY
+	inexact = (isfinite(diff.value) && fabs(diff.value) <= 8.0 * diff.error);	/* could be satisfied */
+#else
+	inexact = false;		/* remove_false_roots() is better off with a guess, it needs many failures */
+#endif
 /* Something like 0/0.  See if the difference goes to zero when approaching the root from each side: */
 	for (i = -1; i <= 1; i += 2) {
 		for (j = 0; j < 2; j++) {
@@ -1751,17 +1785,20 @@ test_root (int en, approx_type root, var_value_type *values, int n_values)
 		real = true;
 		ratio = fabs(near_diff[1].value) / fabs(near_diff[0].value);
 		if (ratio < .2 && fabs(near_diff[1].value) <= 1.0e-3 * size)
-			r = 1;
-		else if (ratio > .5 && fabs(near_diff[1].value) > 100.0 * near_diff[1].error
+			r = ROOT_LIKELY;
+		else if (ratio > .5 && !inexact && (root.error == 0.0 || fabs(root.value) > root.error)
+		    && fabs(near_diff[1].value) > 100.0 * near_diff[1].error
 		    && fabs(near_diff[1].value) > 1.0e-9 * size)
-			r = -1;
+			r = ROOT_FAILS;
 		else
-			return 0;
+			return ROOT_UNKNOWN;
 		if (result && result != r)
-			return 0;
+			return ROOT_UNKNOWN;
 		result = r;
 	}
-	return real ? result : 2;
+	if (!real)
+		return out_of_range ? ROOT_UNKNOWN : ROOT_NOT_REAL;
+	return result;
 }
 
 /*
@@ -1788,6 +1825,176 @@ collect_vars (token_type *p1, int n, var_value_type *values, int *n_valuesp)
 		(*n_valuesp)++;
 	}
 	return true;
+}
+
+/*
+ * Mark all variables of an expression that are part of an exponent.
+ */
+static void
+mark_exponents (sampler_type *s, token_type *p1, int n)
+{
+	int	i, j, k;
+
+	for (i = 1; i < n; i += 2) {
+		if (p1[i].token.operatr != POWER)
+			continue;
+		for (j = i + 1; j < n && p1[j].level >= p1[i].level; j++) {
+			if (p1[j].kind != VARIABLE)
+				continue;
+			for (k = 0; k < s->n_values; k++) {
+				if (s->values[k].v == p1[j].token.variable)
+					s->exponent[k] = true;
+			}
+		}
+	}
+}
+
+#if	LIBRARY
+/*
+ * Collect the sizes of the constants of an expression, near which solutions might behave differently.
+ */
+static void
+collect_constants (sampler_type *s, token_type *p1, int n)
+{
+	int	i, j;
+	double	d;
+
+	for (i = 0; i < n; i += 2) {
+		if (p1[i].kind != CONSTANT || s->n_constants >= MAX_BRANCH_CONSTANTS)
+			continue;
+		if (i > 0 && p1[i-1].level == p1[i].level && p1[i-1].token.operatr == POWER)
+			continue;
+		d = fabs(p1[i].token.constant);
+		if (d == 0.0 || d == 1.0 || d == 2.0 || !isfinite(d))
+			continue;
+		for (j = 0; j < s->n_constants && s->constants[j] != d; j++)
+			;
+		if (j >= s->n_constants)
+			s->constants[s->n_constants++] = d;
+	}
+}
+#endif
+
+/*
+ * Prepare for trying solutions of the equation in equation space "en".
+ * The solve and sign variables have been stored in s->values[].
+ *
+ * Some solutions only work where the variables are in a certain relation, like y < 2*s.
+ * To find these, every other point is one that has a solution: if the equation
+ * is solved for some variable, that is calculated from random values of all others.
+ *
+ * Return false if there are too many variables.
+ */
+static int
+start_samples (sampler_type *s, int en, int n_fixed)
+{
+	int	i;
+
+	if (!collect_vars(lhs[en], n_lhs[en], s->values, &s->n_values)
+	    || !collect_vars(rhs[en], n_rhs[en], s->values, &s->n_values))
+		return false;
+	memset(s->exponent, 0, sizeof(s->exponent));
+	mark_exponents(s, lhs[en], n_lhs[en]);
+	mark_exponents(s, rhs[en], n_rhs[en]);
+	s->n_constants = 0;
+#if	LIBRARY		/* two solutions might be equal there, so that the false one would work too */
+	collect_constants(s, lhs[en], n_lhs[en]);
+	collect_constants(s, rhs[en], n_rhs[en]);
+#endif
+	s->n_fixed = n_fixed;
+	s->given = 0;
+	s->given_p = NULL;
+	s->given_n = 0;
+	s->wanted = NAN;
+	s->positive = true;
+	s->count = 0;
+	s->seed = 1;
+	s->work = 0.0;
+	for (i = n_fixed; i < s->n_values; i++) {
+		if (n_lhs[en] == 1 && lhs[en][0].kind == VARIABLE && lhs[en][0].token.variable == s->values[i].v
+		    && found_var(rhs[en], n_rhs[en], s->values[i].v) == 0) {
+			s->given = i;
+			s->given_p = rhs[en];
+			s->given_n = n_rhs[en];
+		} else if (n_rhs[en] == 1 && rhs[en][0].kind == VARIABLE && rhs[en][0].token.variable == s->values[i].v
+		    && found_var(lhs[en], n_lhs[en], s->values[i].v) == 0) {
+			s->given = i;
+			s->given_p = lhs[en];
+			s->given_n = n_lhs[en];
+		}
+	}
+	return true;
+}
+
+/*
+ * Set all variables but the sign variables to the values at the next point.
+ *
+ * Return false if enough points have been tried.
+ */
+static int
+next_sample (sampler_type *s)
+{
+	int		i, k;
+	double		d, scale = 1.0;
+	approx_type	given;
+
+	while (s->count < BRANCH_SAMPLES && s->work < BRANCH_WORK) {
+		k = s->count++;
+		s->positive = !(k & 1);
+		s->wanted = NAN;
+		for (i = 0; i < s->n_values; i++) {
+			if (i > 0 && i < s->n_fixed)
+				continue;
+/* Reproducible pseudo-random numbers: from .05 to 20, from .001 to 100000, all of similar size, */
+/* or like the constants of the equation, with either sign in every other sample: */
+			s->seed = (s->seed * 1103515245UL + 12345UL) & 0x7fffffffUL;
+			d = (double) (s->seed >> 8) / (double) (0x7fffffffUL >> 8);
+			switch ((k / 4) % (s->n_constants ? 6 : 4)) {
+			case 4:
+				d *= 2.0 * s->constants[(s->seed >> 4) % s->n_constants];
+				break;
+			case 5:		/* close to it, on either side */
+				d = ((s->seed & 0x80) ? 1.0 : -1.0) * .001 * pow(1.0e4, d);
+				d = fabs(d + s->constants[(s->seed >> 4) % s->n_constants]);
+				break;
+			case 1:
+				d = .001 * pow(1.0e8, d);
+				break;
+			case 3:
+				if (i == 0)
+					scale = .05 * pow(400.0, d);
+				d = scale * (.25 + 2.0 * d);
+				break;
+			case 2:		/* a negative number to the power of D is real for integers only */
+				d = .05 * pow(400.0, d);
+				if (s->exponent[i] && ((s->seed >> 15) & 1))
+					d = ceil(d);
+				break;
+			default:
+				d = .05 * pow(400.0, d);
+				break;
+			}
+			s->seed = (s->seed * 1103515245UL + 12345UL) & 0x7fffffffUL;
+			if ((k & 1) && ((s->seed >> 16) & 1))
+				d = -d;
+			if (is_integer_var(s->values[i].v))
+				d = ceil(d);
+			else if ((s->values[i].v & VAR_MASK) == SIGN)
+				d = ((s->seed >> 17) & 1) ? 1.0 : -1.0;
+			s->values[i].d.value = d;
+			s->values[i].d.error = 0.0;
+		}
+		if (s->given && (k & 2)) {
+			given = eval_expr(s->given_p, s->given_n, s->values, s->n_values);
+			s->work += s->given_n;
+			if (!isfinite(given.value))
+				continue;
+			s->values[s->given].d.value = given.value;
+			s->wanted = s->values[0].d.value;
+		}
+		return true;
+	}
+	return false;
 }
 
 /*
@@ -1843,6 +2050,7 @@ remove_signed_abs (token_type *equation, int *np, long v)
 	return false;
 }
 
+#if	!LIBRARY
 /*
  * Solving can produce roots that do not satisfy the original equation,
  * because both sides were multiplied by zero or raised to a power.
@@ -1850,11 +2058,6 @@ remove_signed_abs (token_type *equation, int *np, long v)
  * and set the sign variables to the values that are always needed.
  * A combination is only given up if it certainly fails, considering rounding errors,
  * at BRANCH_FAILURES points and works at none, while another one works.
- *
- * Some combinations only work where the variables are in a certain relation, like y < 2*s.
- * To find these, every other point is one that has a solution: if the original equation
- * is solved for some variable, that is calculated from random values of all others.
- *
  * The solution is in equation space "en", which is solved for variable "v".
  * The original equation is in equation space "orig".
  *
@@ -1863,19 +2066,14 @@ remove_signed_abs (token_type *equation, int *np, long v)
 int
 remove_false_roots (int en, int orig, long v)
 {
-	var_value_type	values[MAX_BRANCH_VARS+1];
+	sampler_type	s;
 	long		signs[MAX_BRANCH_SIGNS];
 	int		passed[1 << MAX_BRANCH_SIGNS], failed[1 << MAX_BRANCH_SIGNS], unknown[1 << MAX_BRANCH_SIGNS];
-	int		n_values = 0, n_vars, n_signs = 0;
+	int		n_signs = 0;
 	int		i, j, k, n, all_on, all_off;
 	int		equal[MAX_BRANCH_SIGNS], opposite[MAX_BRANCH_SIGNS];
 	token_type	replacement[3];
 	int		modified = false;
-	int		given = 0;	/* index in values[] of the variable the original equation is solved for */
-	token_type	*given_p = NULL;	/* the expression it is equal to */
-	int		given_n = 0;
-	unsigned long	seed = 1;
-	double		d, scale = 1.0, work = 0.0;
 	approx_type	root;
 
 	if (!solved_equation(en) || lhs[en][0].token.variable != v || n_lhs[orig] <= 0 || n_rhs[orig] <= 0)
@@ -1898,98 +2096,47 @@ remove_false_roots (int en, int orig, long v)
 		while (remove_signed_abs(rhs[en], &n_rhs[en], signs[j]))
 			modified = true;
 	}
-/* The solve variable and the sign variables of the solution come first in values[]. */
-	values[n_values++].v = v;
-	for (j = 0; j < n_signs; j++)
-		values[n_values++].v = signs[j];
-	n_vars = n_values;
-	if (!collect_vars(lhs[orig], n_lhs[orig], values, &n_values)
-	    || !collect_vars(rhs[orig], n_rhs[orig], values, &n_values)
-	    || !collect_vars(rhs[en], n_rhs[en], values, &n_values))
+	s.n_values = 0;
+	s.values[s.n_values++].v = v;
+	for (j = 0; j < n_signs; j++) {
+		s.values[s.n_values].d.error = 0.0;
+		s.values[s.n_values++].v = signs[j];
+	}
+	if (!start_samples(&s, orig, 1 + n_signs) || !collect_vars(rhs[en], n_rhs[en], s.values, &s.n_values))
 		return modified;
 	n = 1 << n_signs;
 	CLEAR_ARRAY(passed);
 	CLEAR_ARRAY(failed);
 	CLEAR_ARRAY(unknown);
-	for (i = n_vars; i < n_values; i++) {
-		if (n_lhs[orig] == 1 && lhs[orig][0].kind == VARIABLE && lhs[orig][0].token.variable == values[i].v
-		    && found_var(rhs[orig], n_rhs[orig], values[i].v) == 0) {
-			given = i;
-			given_p = rhs[orig];
-			given_n = n_rhs[orig];
-		} else if (n_rhs[orig] == 1 && rhs[orig][0].kind == VARIABLE && rhs[orig][0].token.variable == values[i].v
-		    && found_var(lhs[orig], n_lhs[orig], values[i].v) == 0) {
-			given = i;
-			given_p = lhs[orig];
-			given_n = n_lhs[orig];
-		}
-	}
-	for (k = 0; k < BRANCH_SAMPLES && work < BRANCH_WORK; k++) {
+	do {
 /* Done when each combination is known to work or to fail: */
 		for (j = 0; j < n && (passed[j] || (failed[j] >= BRANCH_FAILURES && failed[j] >= unknown[j])); j++)
 			;
-		if (j >= n)
+		if (j >= n || !next_sample(&s))
 			break;
-		for (i = 0; i < n_values; i++) {
-			if (i > 0 && i < n_vars)
-				continue;
-/* Reproducible pseudo-random numbers: from .05 to 20, from .001 to 100000, or all of similar size, */
-/* with either sign in every other sample: */
-			seed = (seed * 1103515245UL + 12345UL) & 0x7fffffffUL;
-			d = (double) (seed >> 8) / (double) (0x7fffffffUL >> 8);
-			switch ((k / 4) % 4) {
-			case 1:
-				d = .001 * pow(1.0e8, d);
-				break;
-			case 3:
-				if (i == 0)
-					scale = .05 * pow(400.0, d);
-				d = scale * (.25 + 2.0 * d);
-				break;
-			default:
-				d = .05 * pow(400.0, d);
-				break;
-			}
-			seed = (seed * 1103515245UL + 12345UL) & 0x7fffffffUL;
-			if ((k & 1) && ((seed >> 16) & 1))
-				d = -d;
-			if (is_integer_var(values[i].v))
-				d = ceil(d);
-			else if ((values[i].v & VAR_MASK) == SIGN)
-				d = ((seed >> 17) & 1) ? 1.0 : -1.0;
-			values[i].d.value = d;
-			values[i].d.error = 0.0;
-		}
-		if (given && (k & 2)) {
-			root = eval_expr(given_p, given_n, values, n_values);
-			work += given_n;
-			if (!isfinite(root.value))
-				continue;
-			values[given].d.value = root.value;
-		}
 		for (j = 0; j < n; j++) {
 			for (i = 0; i < n_signs; i++) {
-				values[1+i].d.value = ((j >> i) & 1) ? 1.0 : -1.0;
-				values[1+i].d.error = 0.0;
+				s.values[1+i].d.value = ((j >> i) & 1) ? 1.0 : -1.0;
 			}
-			root = eval_expr(rhs[en], n_rhs[en], values, n_values);
-			work += n_rhs[en];
+			root = eval_expr(rhs[en], n_rhs[en], s.values, s.n_values);
+			s.work += n_rhs[en];
 			if (!isfinite(root.value))
 				continue;	/* no real solution at this point */
-			work += n_lhs[orig] + n_rhs[orig];
-			switch (test_root(orig, root, values, n_values)) {
-			case 1:
+			s.work += n_lhs[orig] + n_rhs[orig];
+			switch (test_root(orig, root, s.values, s.n_values)) {
+			case ROOT_HOLDS:
+			case ROOT_LIKELY:
 				passed[j]++;
 				break;
-			case -1:
+			case ROOT_FAILS:
 				failed[j]++;
 				break;
-			case 0:
+			case ROOT_UNKNOWN:
 				unknown[j]++;
 				break;
 			}
 		}
-	}
+	} while (true);
 	errno = 0;
 	all_on = all_off = n - 1;
 	for (i = 0; i < n_signs; i++) {
@@ -2043,3 +2190,595 @@ remove_false_roots (int en, int orig, long v)
 	}
 	return modified;
 }
+#endif
+
+#if	LIBRARY
+
+#define	MAX_ROOT_SIGNS	6	/* maximum number of sign variables handled in find_roots(), see MAX_ROOTS */
+#define	ROOT_POINTS	100	/* number of points at which each root is tried */
+#define	ROOT_PASSES	4	/* number of points at which a root has to be accurate to be trusted */
+
+typedef struct {		/* the outcome of one attempt to solve an equation */
+	int		en;		/* the equation */
+	long		v;		/* the variable to solve for */
+	int		simplify;	/* true to simplify the equation first */
+	int		raw;		/* true if the solution shall not be simplified */
+	int		result;		/* number of roots, or one of the ROOTS_* values */
+	int		solved;		/* true if there was a solution, right or not */
+	int		too_large;	/* true if the reason for the failure was the size of an expression */
+	root_type	roots[MAX_ROOTS];
+	int		n_roots;	/* same as the result, if that is a number of roots */
+	int		tried;		/* number of points where the wanted value of the variable is known, */
+	int		covered;	/* and where it is one of the roots */
+} attempt_type;
+
+/*
+ * Add the solution in equation space "en" to the roots, unless it is there already.
+ * The equation space is freed then.
+ */
+static void
+add_root (attempt_type *a, int en)
+{
+	int	i;
+	int	diff_sign;
+
+	for (i = 0; i < a->n_roots; i++) {
+		if (se_compare(rhs[a->roots[i].en], n_rhs[a->roots[i].en], rhs[en], n_rhs[en], &diff_sign) && !diff_sign)
+			break;
+	}
+	if (i < a->n_roots || i >= MAX_ROOTS
+	    || exp_contains_infinity(rhs[en], n_rhs[en]) || exp_contains_nan(rhs[en], n_rhs[en])) {
+		n_lhs[en] = 0;
+		n_rhs[en] = 0;
+		return;
+	}
+	memset(&a->roots[i], 0, sizeof(a->roots[i]));
+	a->roots[i].en = en;
+	a->n_roots++;
+}
+
+/*
+ * Split the solution in equation space "en" into its roots,
+ * one for each combination of its sign variables.
+ *
+ * Return false if there are too many.
+ */
+static int
+split_roots (attempt_type *a, int en)
+{
+	long	signs[MAX_ROOT_SIGNS];
+	int	n_signs = 0;
+	int	i, j, k;
+	int	root_en;
+
+	for (i = 0; i < n_rhs[en]; i += 2) {
+		if (rhs[en][i].kind != VARIABLE || (rhs[en][i].token.variable & VAR_MASK) != SIGN)
+			continue;
+		for (j = 0; j < n_signs && signs[j] != rhs[en][i].token.variable; j++)
+			;
+		if (j < n_signs)
+			continue;
+		if (n_signs >= MAX_ROOT_SIGNS)
+			return false;
+		signs[n_signs++] = rhs[en][i].token.variable;
+	}
+	for (j = 0; j < n_signs; j++) {
+		while (remove_signed_abs(rhs[en], &n_rhs[en], signs[j]))
+			;
+	}
+	for (k = 0; k < (1 << n_signs); k++) {
+		root_en = next_espace();
+		copy_espace(en, root_en);
+		for (i = 0; i < n_rhs[root_en]; i += 2) {
+			if (rhs[root_en][i].kind != VARIABLE)
+				continue;
+			for (j = 0; j < n_signs; j++) {
+				if (rhs[root_en][i].token.variable == signs[j]) {
+					rhs[root_en][i].kind = CONSTANT;
+					rhs[root_en][i].token.constant = ((k >> j) & 1) ? -1.0 : 1.0;
+					break;
+				}
+			}
+		}
+		if (n_signs || found_var(rhs[root_en], n_rhs[root_en], IMAGINARY)) {
+			simpa_repeat_side(rhs[root_en], &n_rhs[root_en], true, false);
+		}
+		if (found_var(rhs[root_en], n_rhs[root_en], IMAGINARY)) {
+/* i*u^.5 is real for negative u, make it (-u)^.5: */
+			simp_i(rhs[root_en], &n_rhs[root_en]);
+		}
+		add_root(a, root_en);
+	}
+	return true;
+}
+
+/*
+ * Return true if root "a" should be preferred to "b". Differences that might be by chance don't count.
+ */
+static int
+better_root (const root_type *a, const root_type *b)
+{
+	double	margin;
+
+	margin = 3.0 * sqrt((double) (a->hits + b->hits));
+	if (fabs((double) (a->hits - b->hits)) > margin)
+		return a->hits > b->hits;
+	margin = 3.0 * sqrt((double) (a->positive + b->positive));
+	return a->positive - b->positive > margin;
+}
+
+/*
+ * Return true if equation space "en" is solved for "v", in either direction.
+ */
+static int
+is_solved_for (int en, long v)
+{
+	return (n_lhs[en] == 1 && lhs[en][0].kind == VARIABLE && lhs[en][0].token.variable == v && !found_var(rhs[en], n_rhs[en], v))
+	    || (n_rhs[en] == 1 && rhs[en][0].kind == VARIABLE && rhs[en][0].token.variable == v && !found_var(lhs[en], n_lhs[en], v));
+}
+
+/*
+ * Try each root at many points, and keep only those that work.
+ * This also puts the root first that is needed most often if all variables are positive.
+ */
+static void
+check_roots (attempt_type *a)
+{
+	sampler_type	s;
+	approx_type	root[MAX_ROOTS];
+	char		same[MAX_ROOTS][MAX_ROOTS], compared[MAX_ROOTS][MAX_ROOTS];
+	root_type	*roots = a->roots;
+	root_type	tmp;
+	int		n_roots = a->n_roots;
+	int		i, j, n, hit, trusted, real, points;
+	double		wanted;
+
+	trusted = is_solved_for(a->en, a->v);	/* only simplified */
+	a->n_roots = 0;
+	s.n_values = 0;
+	s.values[s.n_values++].v = a->v;
+	if (!start_samples(&s, a->en, 1))
+		error_huge();
+	points = s.n_constants ? 3 * ROOT_POINTS : ROOT_POINTS;
+	n = s.n_values;
+	for (i = 0; i < n_roots; i++) {
+/* a variable that is not in the equation, stands for any integer */
+		if (!collect_vars(rhs[roots[i].en], n_rhs[roots[i].en], s.values, &s.n_values) || s.n_values > n)
+			return;
+	}
+	memset(same, true, sizeof(same));
+	memset(compared, false, sizeof(compared));
+	for (;;) {
+		for (i = 0; i < n_roots; i++) {
+			n = roots[i].passed + roots[i].likely;
+			if (roots[i].passed < points && (n || roots[i].failed < 4 * ROOT_POINTS || roots[i].failed < roots[i].unknown))
+				break;
+			if (n && s.given && roots[i].failed && !roots[i].found)
+				break;
+		}
+		if (i >= n_roots || !next_sample(&s))
+			break;
+		wanted = s.wanted;
+		hit = false;
+		real = false;
+		if (trusted) {
+			if (n_lhs[a->en] == 1 && lhs[a->en][0].kind == VARIABLE && lhs[a->en][0].token.variable == a->v)
+				real = !isnan(eval_expr(rhs[a->en], n_rhs[a->en], s.values, s.n_values).value);
+			else
+				real = !isnan(eval_expr(lhs[a->en], n_lhs[a->en], s.values, s.n_values).value);
+		}
+		for (i = 0; i < n_roots; i++) {
+			n = roots[i].en;
+			out_of_range = false;
+			root[i] = eval_expr(rhs[n], n_rhs[n], s.values, s.n_values);
+			s.work += n_rhs[n];
+			if (real && isnan(root[i].value) && !out_of_range)
+				roots[i].lost++;
+			for (j = 0; j < i; j++) {
+				if (isfinite(root[i].value) ? !(fabs(root[i].value - root[j].value) <= 8.0 * (root[i].error + root[j].error))
+				    : isfinite(root[j].value))
+					same[j][i] = false;
+				else if (root[i].value == root[j].value
+				    || root[i].error + root[j].error <= 1.0e-3 * (fabs(root[i].value) + fabs(root[j].value)))
+					compared[j][i] = true;
+			}
+			if (fabs(root[i].value - wanted) <= 1.0e-6 * fabs(wanted) && root[i].error <= 1.0e-6 * fabs(wanted)) {
+				roots[i].found++;
+				hit = true;
+			}
+		}
+		if (!isnan(wanted)) {
+			a->tried++;
+			a->covered += hit;
+		}
+		for (i = 0; i < n_roots; i++) {
+			if (!isfinite(root[i].value))
+				continue;	/* no real solution at this point */
+			s.work += n_lhs[a->en] + n_rhs[a->en];
+			switch (test_root(a->en, root[i], s.values, s.n_values)) {
+			case ROOT_HOLDS:
+				roots[i].passed++;
+				if (s.positive && root[i].value > 0.0)
+					roots[i].positive++;
+				if (s.positive && (isnan(wanted) ? (s.given == 0 && root[i].value > 0.0)
+				    : fabs(root[i].value - wanted) <= 8.0 * root[i].error + 1.0e-9 * fabs(wanted)))
+					roots[i].hits++;
+				break;
+			case ROOT_LIKELY:
+				roots[i].likely++;
+				break;
+			case ROOT_FAILS:
+				roots[i].failed++;
+				break;
+			case ROOT_NOT_REAL:
+				roots[i].not_real++;
+				break;
+			case ROOT_UNKNOWN:
+				roots[i].unknown++;
+				break;
+			}
+		}
+	}
+	errno = 0;
+	for (i = 0; i < n_roots; i++) {
+		if (found_var(rhs[roots[i].en], n_rhs[roots[i].en], IMAGINARY)
+		    || exp_contains_infinity(rhs[roots[i].en], n_rhs[roots[i].en]))
+			roots[i].lost++;
+		roots[i].conditional = (roots[i].failed || roots[i].not_real || roots[i].lost);
+		for (j = 0; j < i && !(same[j][i] && compared[j][i]); j++)
+			;
+/* With large numbers, a false root might pass because it makes no difference, so it must have been wanted once: */
+		if (j < i || !(trusted || (roots[i].passed >= ROOT_PASSES && (!s.given || !roots[i].failed || roots[i].found))
+		    || (roots[i].failed == 0 && roots[i].passed + roots[i].likely >= ROOT_PASSES))) {
+			n_lhs[roots[i].en] = 0;
+			n_rhs[roots[i].en] = 0;
+			continue;
+		}
+/* insertion sort, keeps the order if the difference might be by chance: */
+		tmp = roots[i];
+		for (j = a->n_roots++; j > 0 && better_root(&tmp, &roots[j-1]); j--)
+			roots[j] = roots[j-1];
+		roots[j] = tmp;
+	}
+}
+
+/*
+ * Return true if it is wrong that any value (ROOTS_ANY) or no value (ROOTS_NONE) solves the equation.
+ */
+static int
+wrong_claim (const attempt_type *a, int claim)
+{
+	sampler_type	s;
+	approx_type	root;
+	int		n;
+
+	s.n_values = 0;
+	s.values[s.n_values++].v = a->v;
+	if (!start_samples(&s, a->en, 1))
+		error_huge();
+	for (n = 0; n < 4 * ROOT_POINTS && next_sample(&s); n++) {
+		root.value = s.values[0].d.value;
+		root.error = 0.0;
+		if (claim == ROOTS_NONE) {
+/* a value that solves it, when most others don't, is a solution */
+			if (isnan(s.wanted) || test_root(a->en, root, s.values, s.n_values) != ROOT_HOLDS)
+				continue;
+			root.value *= 1.5;
+		}
+		if (test_root(a->en, root, s.values, s.n_values) == ROOT_FAILS)
+			return true;
+		s.work += 2 * (n_lhs[a->en] + n_rhs[a->en]);
+	}
+	return false;
+}
+
+/*
+ * Run a task that may fail. If "budget" is not 0, it is optional and may spend only that much additional
+ * effort. Then it is no error to reach the effort limit, and the effort does not count.
+ *
+ * Return true if it was completed.
+ */
+static int
+try_task (void (*task)(attempt_type *), attempt_type *a, unsigned long budget)
+{
+	jmp_buf		save_save;
+	unsigned long	save_limit = work_limit;
+	unsigned long	save_done = work_done;
+	int		code, limited;
+
+	if (budget && (work_limit == 0 || work_done + budget < work_limit))
+		work_limit = work_done + budget;
+	blt(save_save, jmp_save, sizeof(jmp_save));
+	if ((code = setjmp(jmp_save)) == 0) {
+		(*task)(a);
+	}
+	limited = (budget && work_limit && work_done > work_limit);
+	work_limit = save_limit;
+	if (limited)
+		work_done = save_done;
+	blt(jmp_save, save_save, sizeof(jmp_save));
+	if (code) {
+		a->too_large = (code == 3 || code == 14);
+		partial_flag = true;	/* might have been changed temporarily */
+		symb_flag = false;
+		approximate_roots = false;
+		if (code == 13 && !limited)
+			longjmp(jmp_save, code);
+	}
+	return code == 0;
+}
+
+/*
+ * Return the number of roots that fail or are not real somewhere. If the equation is solved already,
+ * this is the number of wrong simplifications, for example if (a*b)^.5 became a^.5*b^.5 with a and b negative.
+ * Without a single point that confirms it, a simplification is not trusted either.
+ */
+static int
+failed_roots (const attempt_type *a)
+{
+	int	i, n = 0;
+
+	for (i = 0; i < a->n_roots; i++)
+		n += (a->roots[i].failed || a->roots[i].lost || (!a->raw && a->roots[i].passed + a->roots[i].likely == 0));
+	return n;
+}
+
+/*
+ * Solve the equation and check the roots.
+ */
+static void
+solve_attempt (attempt_type *a)
+{
+	int		work, en, i, diff_sign;
+	token_type	want;
+
+	work = next_espace();
+	copy_espace(a->en, work);
+	repeat_flag = true;
+	if (a->simplify) {
+		simpa_repeat(work, false, false);
+		if (se_compare(lhs[work], n_lhs[work], lhs[a->en], n_lhs[a->en], &diff_sign) && !diff_sign
+		    && se_compare(rhs[work], n_rhs[work], rhs[a->en], n_rhs[a->en], &diff_sign) && !diff_sign)
+			return;		/* same as without */
+	}
+	want.level = 1;
+	want.kind = VARIABLE;
+	want.token.variable = a->v;
+	if (a->raw && is_solved_for(a->en, a->v)) {
+		a->solved = true;
+/* use the other side as it is */
+		if (n_lhs[work] != 1 || lhs[work][0].kind != VARIABLE || lhs[work][0].token.variable != a->v) {
+			blt(rhs[work], lhs[work], n_lhs[work] * sizeof(token_type));
+			n_rhs[work] = n_lhs[work];
+			lhs[work][0] = want;
+			n_lhs[work] = 1;
+		}
+		simp_trivial(rhs[work], &n_rhs[work]);
+		en = next_espace();
+		copy_espace(work, en);
+		simp_loop(rhs[en], &n_rhs[en]);
+		add_root(a, en);
+		check_roots(a);
+		if (a->n_roots == 0 || failed_roots(a) || a->roots[0].passed + a->roots[0].likely == 0) {
+			memset(a->roots, 0, sizeof(a->roots[0]));
+			a->n_roots = a->tried = a->covered = 0;
+			add_root(a, work);
+			check_roots(a);
+		}
+		a->result = a->n_roots ? a->n_roots : ROOTS_FALSE;
+		return;
+	}
+	i = solve_sub(&want, 1, lhs[work], &n_lhs[work], rhs[work], &n_rhs[work]);
+	if (i <= 0) {
+		if (i == ROOTS_UNSOLVED || !wrong_claim(a, i))
+			a->result = i;
+		return;
+	}
+	a->solved = true;
+	if (a->raw)
+		simp_loop(rhs[work], &n_rhs[work]);
+	else
+		simpa_repeat(work, true, false);
+	if (!solved_equation(work) || lhs[work][0].token.variable != a->v || !split_roots(a, work))
+		return;
+	if (i > 1) {
+/* the solution 0 was removed while solving */
+		en = next_espace();
+		lhs[en][0] = want;
+		n_lhs[en] = 1;
+		rhs[en][0] = zero_token;
+		n_rhs[en] = 1;
+		add_root(a, en);
+	}
+	if (a->n_roots) {
+		check_roots(a);
+		a->result = a->n_roots ? a->n_roots : ROOTS_FALSE;
+	}
+}
+
+/*
+ * Simplify the roots as much as possible.
+ */
+static void
+simplify_roots (attempt_type *a)
+{
+	int	i, en;
+
+	repeat_flag = true;
+	for (i = 0; i < a->n_roots; i++) {
+		en = next_espace();
+		copy_espace(a->roots[i].en, en);
+		simpa_repeat_side(rhs[en], &n_rhs[en], false, false);
+		memset(&a->roots[i], 0, sizeof(a->roots[i]));
+		a->roots[i].en = en;
+	}
+	check_roots(a);
+}
+
+/*
+ * Return the number of tokens in all roots.
+ */
+static int
+roots_size (const attempt_type *a)
+{
+	int	i, n = 0;
+
+	for (i = 0; i < a->n_roots; i++)
+		n += n_rhs[a->roots[i].en];
+	return n;
+}
+
+/*
+ * Return the part of the points where the wanted value of the variable is known, at which it is one of the roots.
+ * These are the same points for every attempt.
+ */
+static double
+coverage (const attempt_type *a)
+{
+	sampler_type	s;
+	approx_type	root;
+	int		i, n = 0, covered = 0;
+
+	s.n_values = 0;
+	s.values[s.n_values++].v = a->v;
+	if (!start_samples(&s, a->en, 1))
+		return 0.0;
+	while (n < 2 * ROOT_POINTS && next_sample(&s) && (s.given || s.count < ROOT_POINTS)) {
+		if (isnan(s.wanted))
+			continue;
+		n++;
+		for (i = 0; i < a->n_roots; i++) {
+			root = eval_expr(rhs[a->roots[i].en], n_rhs[a->roots[i].en], s.values, s.n_values);
+			s.work += n_rhs[a->roots[i].en];
+			if (fabs(root.value - s.wanted) <= 1.0e-6 * fabs(s.wanted) && root.error <= 1.0e-6 * fabs(s.wanted)) {
+				covered++;
+				break;
+			}
+		}
+	}
+	return n ? (double) covered / n : 1.0;
+}
+
+/*
+ * Return true if attempt "a" was more successful than attempt "b", or the same with less text.
+ */
+static int
+better_attempt (const attempt_type *a, const attempt_type *b)
+{
+	double	d;
+
+	if (a->n_roots == 0 || b->n_roots == 0)
+		return a->n_roots > b->n_roots;
+	if (is_solved_for(a->en, a->v) && failed_roots(a) != failed_roots(b))
+		return failed_roots(a) < failed_roots(b);
+	d = coverage(a) - coverage(b);
+	if (fabs(d) > .02)
+		return d > 0.0;
+	return roots_size(a) < roots_size(b);
+}
+
+/*
+ * Free all equation spaces except those of the equation and the roots.
+ */
+static void
+keep_roots (const attempt_type *a)
+{
+	int	i, j;
+
+	for (i = 0; i < n_equations; i++) {
+		if (i == a->en)
+			continue;
+		for (j = 0; j < a->n_roots && a->roots[j].en != i; j++)
+			;
+		if (j >= a->n_roots) {
+			n_lhs[i] = 0;
+			n_rhs[i] = 0;
+		}
+	}
+}
+
+static void
+start_attempt (attempt_type *a, int en, long v, int simplify)
+{
+	memset(a, 0, sizeof(*a));
+	a->en = en;
+	a->v = v;
+	a->simplify = simplify;
+	a->result = ROOTS_UNSOLVED;
+}
+
+/*
+ * Solve the equation in equation space "en" for variable "v".
+ * Every real root is stored in an equation space of its own.
+ * All other equation spaces are lost.
+ *
+ * The symbolic verification of the solve command is not used here, because it only
+ * accepts roots that hold for all values of the variables. Instead, the roots are tried
+ * at many points, taking the rounding errors into account.
+ *
+ * Return the number of roots stored in roots[MAX_ROOTS], or one of the ROOTS_* values.
+ */
+int
+find_roots (int en, long v, root_type *roots)
+{
+	attempt_type	best, other;
+	unsigned long	start = work_done;
+	int		too_large;
+
+/* First without simplifying the solution, which might take much longer. All else is only to get a better one. */
+	start_attempt(&best, en, v, false);
+	best.raw = true;
+	if (!try_task(solve_attempt, &best, 0))
+		best.n_roots = 0;
+	too_large = best.too_large;
+	keep_roots(&best);
+	if (best.result == ROOTS_ANY || best.result == ROOTS_NONE)
+		return best.result;
+	if (best.solved) {
+		start_attempt(&other, en, v, false);
+		if (try_task(solve_attempt, &other, best.n_roots ? 10 * (work_done - start) + 100000 : 0)
+		    && !better_attempt(&best, &other))
+			best = other;
+		too_large |= other.too_large;
+		keep_roots(&best);
+	}
+/*
+ * Some equations can only be solved after simplifying them, for others that makes it more difficult.
+ * So use the better one of both results, unless the first is already as good as it gets.
+ */
+	if (best.n_roots == 0 || best.covered < best.tried || failed_roots(&best) || roots_size(&best) > n_lhs[en] + n_rhs[en]) {
+		start_attempt(&other, en, v, true);
+		if (!try_task(solve_attempt, &other, best.n_roots ? 10 * (work_done - start) + 10000 : 0))
+			other.n_roots = 0;
+		too_large |= other.too_large;
+		if (best.n_roots == 0 && other.result != ROOTS_UNSOLVED)
+			best.result = other.result;
+		if (better_attempt(&other, &best))
+			best = other;
+		keep_roots(&best);
+	}
+	if (best.n_roots == 0) {
+		if (too_large && best.result >= ROOTS_UNSOLVED)
+			error_huge();
+		return min(best.result, ROOTS_UNSOLVED);
+	}
+	if (best.simplify && best.covered < best.tried && !is_solved_for(en, v)) {
+/* Simplifying might have split a root of a fraction, which makes it not real if both parts are negative. */
+		start_attempt(&other, en, v, true);
+		other.raw = true;
+		if (try_task(solve_attempt, &other, 10 * (work_done - start) + 10000) && better_attempt(&other, &best))
+			best = other;
+		keep_roots(&best);
+	}
+	other = best;
+	other.raw = false;
+	other.tried = other.covered = 0;
+	if (try_task(simplify_roots, &other, 10 * (work_done - start) + 10000)
+	    && other.n_roots >= best.n_roots && better_attempt(&other, &best))
+		best = other;
+	keep_roots(&best);
+	memcpy(roots, best.roots, best.n_roots * sizeof(roots[0]));
+	return best.n_roots;
+}
+
+#endif

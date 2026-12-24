@@ -57,11 +57,7 @@ token_type	zero_token,			/* the universal constant 0.0 as an expression */
 int		precision = DEFAULT_PRECISION;			/* the display precision for doubles (number of digits) */
 int		case_sensitive_flag = true;		/* "set case_sensitive" flag */
 int		factor_int_flag;			/* factor integers when displaying expressions */
-#if	LIBRARY && !ROBOT_COMMAND
-int		display2d = false;			/* "set no display2d" to allow feeding the output to the input */
-#else
 int		display2d = true;			/* "set display2d" flag for 2D display */
-#endif
 int		fractions_display = 1;			/* "set fraction" mode */
 int		preserve_surds = true;			/* set option to preserve roots like (2^.5) */
 int		rationalize_denominators = true;	/* try to rationalize denominators if true */
@@ -137,10 +133,12 @@ int		uno;			/* number of unique factors stored in unique[] */
 /* misc. variables */
 int		previous_return_value = 1;	/* Return value of last command entered. */
 sign_array_type	sign_array;		/* for keeping track of unique "sign" variables */
+#if	!LIBRARY
 FILE		*default_out;		/* file pointer where all gfp output goes by default */
 FILE		*gfp;			/* global output file pointer, for dynamically redirecting Mathomatic output */
 char		*gfp_filename;		/* filename associated with gfp if redirection is happening */
 int		gfp_append_flag;	/* true if appending to gfp, false if overwriting */
+#endif
 jmp_buf		jmp_save;		/* for setjmp(3) to longjmp(3) to when an error happens deep within this code */
 int		eoption;		/* -e option flag */
 int		test_mode;		/* test mode flag (-t) */
@@ -163,16 +161,16 @@ unsigned long	work_limit = 40000000L;	/* abort current operation when work_done 
 #else
 unsigned long	work_limit;		/* no limit, use control-C */
 #endif
-int		pull_number;		/* equation space number to pull when using the library */
 int		security_level;		/* current enforced security level for session, -1 for m4 Mathomatic */
 int		repeat_flag;		/* true if the command is to repeat its function or simplification, set by repeat command */
 int		show_usage;		/* show command usage info if a command fails and this flag is true */
 int		point_flag;		/* point to location of parse error if true */
 
-/* library variables go here */
-char		*result_str;		/* returned result text string when using as library */
-int		result_en = -1;		/* equation number of the returned result, if stored in an equation space */
+/* variables for the library */
 const char	*error_str;		/* last error string */
+int		error_position = -1;	/* column of the last syntax error in the input of the library, or -1 */
+int		fixed_variables;	/* if true, names in the input of the library that are not in var_names[] are an error */
+int		exact_names;		/* if true, output variable names in code as they are */
 const char	*warning_str;		/* last warning string */
 
 /* Screen character array, for buffering page-at-a-time 2D string output: */

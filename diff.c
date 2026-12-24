@@ -56,6 +56,27 @@ differentiate (
 	return d_recurse(equation, np, 0, 1, v);
 }
 
+#if	LIBRARY
+/*
+ * Return true if the expression is a number like 1/3 or 7/5, so that anything to the power of it is real.
+ */
+static int
+is_odd_root (token_type *p1, int n)
+{
+	double	d, numerator, denominator;
+
+	if (p1[0].kind != CONSTANT)
+		return false;
+	d = p1[0].token.constant;
+	if (n == 3 && p1[1].token.operatr == DIVIDE && p1[2].kind == CONSTANT)
+		d /= p1[2].token.constant;
+	else if (n != 1)
+		return false;
+	return (f_to_fraction(d, &numerator, &denominator)
+	    && denominator > 1.0 && fmod(denominator, 2.0) == 1.0 && fmod(numerator, 2.0) != 0.0);
+}
+#endif
+
 /*
  * Recursive differentiation routine.
  *
@@ -333,14 +354,30 @@ d_power:
 	n += endloc - (oploc + 1);
 	for (; i < n; i++)
 		scratch[i].level += 2;
-	scratch[n].level = level + 2;
-	scratch[n].kind = OPERATOR;
-	scratch[n].token.operatr = MINUS;
-	n++;
-	scratch[n].level = level + 2;
-	scratch[n].kind = CONSTANT;
-	scratch[n].token.constant = 1.0;
-	n++;
+#if	LIBRARY
+	if (is_odd_root(&equation[oploc+1], endloc - (oploc + 1))) {
+/* w*u^w/u, because u^(w-1) is an even power, which matho_value() and the code can't calculate for a negative u. */
+		scratch[n].level = level;
+		scratch[n].kind = OPERATOR;
+		scratch[n].token.operatr = DIVIDE;
+		n++;
+		if (n + 2 * (oploc - loc) + 1 > n_tokens) {
+			error_huge();
+		}
+		blt(&scratch[n], &equation[loc], (oploc - loc) * sizeof(token_type));
+		n += oploc - loc;
+	} else
+#endif
+	{
+		scratch[n].level = level + 2;
+		scratch[n].kind = OPERATOR;
+		scratch[n].token.operatr = MINUS;
+		n++;
+		scratch[n].level = level + 2;
+		scratch[n].kind = CONSTANT;
+		scratch[n].token.constant = 1.0;
+		n++;
+	}
 	if (n + (oploc - loc) + 1 > n_tokens) {
 		error_huge();
 	}
@@ -360,6 +397,7 @@ d_power:
 	return(d_recurse(equation, np, loc + j, level + 1, v));
 }
 
+#if	!LIBRARY
 /*
  * The derivative command.
  */
@@ -947,3 +985,4 @@ limit_cmd (char *cp)
 	}
 	return return_result(i);
 }
+#endif

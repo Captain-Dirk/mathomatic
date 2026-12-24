@@ -833,6 +833,9 @@ poly2_gcd (
 int
 is_integer_var (long v)
 {
+#if	LIBRARY			/* the names have no meaning, and users don't know this one */
+	return false;
+#else
 	char	*cp;
 	int	(_cdecl *strncmpfunc) (char const *, char const *, size_t);
 
@@ -847,6 +850,7 @@ is_integer_var (long v)
 		return true;
 	else
 		return false;
+#endif
 }
 
 /*

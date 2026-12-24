@@ -1,53 +1,743 @@
 /*
- * Mathomatic API, Copyright (C) 1996-2012 George Gesslein II.
+ * Interface of the Mathomatic symbolic math library, see mathomatic.h.
  *
- * This file contains the required C functions and simple interface
- * for developers to use the Mathomatic symbolic math library properly.
- * These functions are included in the library.
- * Refer to this, if you are going to use the Mathomatic code in other projects.
+ * Copyright (C) 1987-2012 George Gesslein II.
+ * License: see license.h.
  *
- * Be sure to call matho_clear(3) to erase all equation spaces
- * after completing each group of operations,
- * otherwise the equation spaces will fill up.
+ * Every call that needs the symbolic math engine starts it from scratch and
+ * leaves nothing behind there. What is kept is stored with the relation.
  */
 
 #include "../includes.h"
 #include "mathomatic.h"
 
-/** 3
- * matho_init - Initialize the Mathomatic symbolic math library
- * Call this only once before calling any Mathomatic code.
- * This must be called exactly once upon program startup and not again,
- * unless free_mem() is called.
- *
- * Returns true if successful.
- * If this returns false, there was not enough memory available
- * and Mathomatic cannot be used.
+#define	MAX_NESTING	200	/* maximum depth of parentheses, many functions of the engine are recursive */
+
+struct matho_expression {
+	matho_relation		*relation;
+	matho_expression	*next;		/* next root */
+	matho_expression	*older;		/* next in the list of all expressions of the relation */
+	int			conditional;
+	token_type		*tokens;	/* as the engine left it, for further calculations */
+	int			n_tokens;
+	token_type		*shown;		/* the same with fractions, this is what the user gets in any form */
+	int			n_shown;
+	char			*text;
+	char			*code;		/* result of the last call of matho_code() */
+};
+
+struct matho_relation {
+	int			n_names;
+	char			**names;	/* variable i is the Mathomatic variable VAR_OFFSET + i */
+	token_type		*left, *right;
+	int			n_left, n_right;
+	matho_expression	*newest;	/* list of all expressions made from this */
+};
+
+static int		engine_ready;		/* true if the memory of the engine is allocated */
+static volatile int	abort_requested;
+static matho_status	failure;		/* reason for the longjmp() of fail() */
+static char		failure_message[sizeof(((matho_error *) 0)->message)];
+
+/*
+ * Leave the current task with an error.
  */
-EXPORT int
-matho_init(void)
+static void NORETURN
+fail (matho_status status, const char *message)
 {
-	init_gvars();
-	default_out = stdout;	/* if default_out is a file that is not stdout, output is logged to that file */
-	gfp = default_out;
-	if (!init_mem()) {
-		return false;
-	}
-	return true;
+	failure = status;
+	error(message);
+	longjmp(jmp_save, 2);
 }
 
-/** 3
- * matho_version - Get the Mathomatic version string
- * Return the version of the Mathomatic symbolic math library
- * as a constant string: the version number, followed by the
- * source git hash if it was known at compile time,
- * for example "17.0.1 430b037".
- *
- * Useful in cache keys of programs that store generated output,
- * which may change with the Mathomatic version.
+/*
+ * Same as fail(), with a name in the message.
  */
+static void NORETURN
+fail_name (matho_status status, const char *message, const char *name, int len)
+{
+	snprintf(failure_message, sizeof(failure_message), "%s \"%.*s\".", message, len, name);
+	fail(status, failure_message);
+}
+
+static void
+set_error (matho_error *result, matho_status status, int position, const char *message)
+{
+	if (result) {
+		result->status = status;
+		result->position = position;
+		snprintf(result->message, sizeof(result->message), "%s", message);
+	}
+}
+
+/*
+ * Run a task that needs the engine. This is the only place where errors arrive.
+ *
+ * Return true if successful.
+ */
+static int
+run (void (*task)(void *), void *argument, matho_error *result)
+{
+	int		code;
+	matho_status	status = MATHO_OK;
+	const char	*message = "";
+
+	error_str = NULL;
+	warning_str = NULL;
+	error_position = -1;
+	input_column = 0;
+	fixed_variables = false;
+	exact_names = false;
+	failure = MATHO_OK;
+	work_done = 0;
+	abort_requested = false;
+	abort_flag = false;
+	if (!engine_ready) {
+		init_gvars();
+		if (!init_mem()) {
+			free_mem();
+			set_error(result, MATHO_NO_MEMORY, -1, "Out of memory.");
+			return false;
+		}
+		engine_ready = true;
+	}
+	clear_all();
+	if ((code = setjmp(jmp_save)) == 0) {
+		(*task)(argument);
+	} else {
+		message = error_str ? error_str : "Unknown error.";
+		switch (code) {
+		case 2:
+			status = failure ? failure : MATHO_UNSOLVED;
+			break;
+		case 15:
+			status = MATHO_NO_MEMORY;
+			message = "Out of memory.";
+			break;
+		case 3:
+		case 14:
+			status = MATHO_TOO_LARGE;
+			message = "The expressions got too large.";
+			break;
+		default:
+			status = MATHO_INTERNAL;
+			if (abort_requested) {
+				status = MATHO_ABORTED;
+				message = "Aborted.";
+			} else if (work_limit && work_done > work_limit) {
+				status = MATHO_LIMIT;
+				message = "Effort limit exceeded.";
+			}
+			break;
+		}
+	}
+	set_error(result, status, status ? error_position : -1, message);
+	clear_all();
+	return status == MATHO_OK;
+}
+
+static void *
+allocate (size_t size)
+{
+	void	*p = calloc(1, size);
+
+	if (p == NULL)
+		fail(MATHO_NO_MEMORY, "Out of memory.");
+	return p;
+}
+
+static char *
+copy_string (const char *s, int len)
+{
+	char	*copy = (char *) allocate(len + 1);
+
+	memcpy(copy, s, len);
+	return copy;
+}
+
+/*
+ * Make the names of the variables known to the engine.
+ */
+static void
+load_names (const char *const *names, int n)
+{
+	int	i;
+
+	if (n >= MAX_VAR_NAMES - 1)
+		fail(MATHO_TOO_LARGE, "Too many variables.");
+	for (i = 0; i < n; i++) {
+		if (names[i] == NULL)
+			fail(MATHO_BAD_ARGUMENT, "Variable name missing.");
+		var_names[i] = copy_string(names[i], strlen(names[i]));
+	}
+}
+
+/*
+ * Copy an expression to a side of an equation space.
+ */
+static void
+load_side (token_type *side, int *np, const token_type *tokens, int n)
+{
+	if (n > n_tokens)
+		error_huge();
+	blt(side, tokens, n * sizeof(token_type));
+	*np = n;
+}
+
+/*
+ * Keep an expression with the relation.
+ */
+static matho_expression *
+new_expression (matho_relation *relation, const token_type *tokens, int n)
+{
+	matho_expression	*e;
+	int			en, len;
+
+	e = (matho_expression *) allocate(sizeof(*e));
+	e->relation = relation;
+	e->older = relation->newest;
+	relation->newest = e;
+	e->tokens = (token_type *) allocate(n * sizeof(token_type));
+	memcpy(e->tokens, tokens, n * sizeof(token_type));
+	e->n_tokens = n;
+	en = next_espace();
+	load_side(lhs[en], &n_lhs[en], tokens, n);
+	fractions_and_group(lhs[en], &n_lhs[en]);
+	e->shown = (token_type *) allocate(n_lhs[en] * sizeof(token_type));
+	memcpy(e->shown, lhs[en], n_lhs[en] * sizeof(token_type));
+	e->n_shown = n_lhs[en];
+	len = list_string(lhs[en], n_lhs[en], NULL, false);
+	e->text = (char *) allocate(len + 1);
+	list_string(lhs[en], n_lhs[en], e->text, false);
+	n_lhs[en] = 0;
+	return e;
+}
+
+/* ---------------- reading relations ---------------- */
+
+typedef struct {
+	char			*text;		/* copy that can be modified */
+	const char *const	*variables;
+	matho_relation		*relation;
+} parse_arguments;
+
+static int
+valid_name (const char *name)
+{
+	int	i;
+
+	for (i = 0; name[i]; i++) {
+		if (!isvarchar((unsigned char) name[i]) && (i == 0 || !isdigit((unsigned char) name[i])))
+			return false;
+	}
+	return i > 0 && i <= MAX_VAR_LEN;
+}
+
+static void NORETURN
+syntax_error (int position, const char *message)
+{
+	error_position = position;
+	fail(MATHO_SYNTAX, message);
+}
+
+/*
+ * Parse one side of a relation. Return the position after it.
+ */
+static char *
+parse_side (parse_arguments *a, token_type *side, int *np, char *cp)
+{
+	char	*start = cp;
+	int	len;
+
+	cp = parse_expr(side, np, cp, true);
+	if (cp == NULL) {
+		if (error_position >= 0 && error_str && strcmp(error_str, "Unknown variable.") == 0) {
+			start = &a->text[error_position];
+			for (len = 0; isvarchar((unsigned char) start[len]) || isdigit((unsigned char) start[len]); len++)
+				;
+			fail_name(MATHO_UNKNOWN_VARIABLE, "Unknown variable", start, len);
+		}
+		fail(MATHO_SYNTAX, error_str ? error_str : "Syntax error.");
+	}
+	if (*np <= 0) {
+		while (isspace((unsigned char) *start))
+			start++;
+		syntax_error(start - a->text, "Expression expected.");
+	}
+	organize(side, np);
+	for (len = 0; len < *np; len++) {
+		if (side[len].level > MAX_NESTING)
+			fail(MATHO_TOO_LARGE, "Too many nested parentheses.");
+	}
+	return cp;
+}
+
+static void
+parse_task (void *argument)
+{
+	parse_arguments	*a = (parse_arguments *) argument;
+	matho_relation	*r = a->relation;
+	int		i, j, n, en;
+	char		*cp;
+
+	if (a->variables) {
+		for (n = 0; a->variables[n]; n++) {
+			if (!valid_name(a->variables[n]))
+				fail_name(MATHO_BAD_ARGUMENT, "Not a valid variable name:", a->variables[n], strlen(a->variables[n]));
+			for (j = 0; j < n; j++) {
+				if (strcmp(a->variables[j], a->variables[n]) == 0)
+					fail_name(MATHO_BAD_ARGUMENT, "Variable is twice in the list:", a->variables[n], strlen(a->variables[n]));
+			}
+		}
+		load_names(a->variables, n);
+		fixed_variables = true;
+	}
+	en = next_espace();
+	cp = parse_side(a, lhs[en], &n_lhs[en], a->text);
+	if (cp[-1] != '=')
+		syntax_error(cp - a->text, "\"=\" expected.");
+	cp = parse_side(a, rhs[en], &n_rhs[en], cp);
+	if (cp[-1] == '=')
+		syntax_error(cp - 1 - a->text, "Only one \"=\" is allowed.");
+	cp += strspn(cp, "; \t\f\r\n");
+	if (*cp)
+		syntax_error(cp - a->text, "Only one relation is allowed.");
+	for (n = 0; var_names[n]; n++)
+		;
+	r->names = (char **) allocate((n + 1) * sizeof(char *));
+	for (i = 0; i < n; i++) {
+		r->names[i] = copy_string(var_names[i], strlen(var_names[i]));
+		r->n_names++;
+	}
+	r->left = (token_type *) allocate(n_lhs[en] * sizeof(token_type));
+	memcpy(r->left, lhs[en], n_lhs[en] * sizeof(token_type));
+	r->n_left = n_lhs[en];
+	r->right = (token_type *) allocate(n_rhs[en] * sizeof(token_type));
+	memcpy(r->right, rhs[en], n_rhs[en] * sizeof(token_type));
+	r->n_right = n_rhs[en];
+}
+
+EXPORT matho_relation *
+matho_relation_new (const char *text, const char *const *variables, matho_error *error)
+{
+	parse_arguments	a;
+	int		ok;
+
+	if (text == NULL) {
+		set_error(error, MATHO_BAD_ARGUMENT, -1, "Text missing.");
+		return NULL;
+	}
+	a.variables = variables;
+	a.relation = (matho_relation *) calloc(1, sizeof(*a.relation));
+	a.text = (char *) malloc(strlen(text) + 1);
+	if (a.relation == NULL || a.text == NULL) {
+		free(a.relation);
+		free(a.text);
+		set_error(error, MATHO_NO_MEMORY, -1, "Out of memory.");
+		return NULL;
+	}
+	strcpy(a.text, text);
+	ok = run(parse_task, &a, error);
+	free(a.text);
+	if (!ok) {
+		matho_relation_free(a.relation);
+		return NULL;
+	}
+	return a.relation;
+}
+
+EXPORT void
+matho_relation_free (matho_relation *relation)
+{
+	matho_expression	*e;
+	int			i;
+
+	if (relation == NULL)
+		return;
+	while ((e = relation->newest)) {
+		relation->newest = e->older;
+		free(e->tokens);
+		free(e->shown);
+		free(e->text);
+		free(e->code);
+		free(e);
+	}
+	for (i = 0; i < relation->n_names; i++)
+		free(relation->names[i]);
+	free(relation->names);
+	free(relation->left);
+	free(relation->right);
+	free(relation);
+}
+
+EXPORT int
+matho_variable_count (const matho_relation *relation)
+{
+	return relation ? relation->n_names : 0;
+}
+
 EXPORT const char *
-matho_version(void)
+matho_variable_name (const matho_relation *relation, int variable)
+{
+	if (variable < 0 || variable >= matho_variable_count(relation))
+		return NULL;
+	return relation->names[variable];
+}
+
+EXPORT int
+matho_variable_used (const matho_relation *relation, int variable)
+{
+	if (variable < 0 || variable >= matho_variable_count(relation))
+		return false;
+	return found_var(relation->left, relation->n_left, VAR_OFFSET + variable)
+	    || found_var(relation->right, relation->n_right, VAR_OFFSET + variable);
+}
+
+/* ---------------- making expressions ---------------- */
+
+typedef struct {
+	matho_relation		*relation;
+	const matho_expression	*expression;	/* the operand, if any */
+	int			variable;
+	matho_language		language;
+	const char *const	*names;
+	matho_expression	*result;
+} task_arguments;
+
+/*
+ * Copy the relation to a new equation space and return its number.
+ */
+static int
+load_relation (const matho_relation *relation)
+{
+	int	en;
+
+	load_names((const char *const *) relation->names, relation->n_names);
+	en = next_espace();
+	load_side(lhs[en], &n_lhs[en], relation->left, relation->n_left);
+	load_side(rhs[en], &n_rhs[en], relation->right, relation->n_right);
+	return en;
+}
+
+static void
+solve_task (void *argument)
+{
+	task_arguments		*a = (task_arguments *) argument;
+	root_type		roots[MAX_ROOTS];
+	int			i, n;
+	matho_expression	*e, *last = NULL;
+
+	if (!matho_variable_used(a->relation, a->variable))
+		fail(MATHO_BAD_ARGUMENT, "The variable is not in the relation.");
+	n = find_roots(load_relation(a->relation), VAR_OFFSET + a->variable, roots);
+	switch (n) {
+	case ROOTS_ANY:
+		fail(MATHO_ANY_VALUE, "The relation holds for any value of the variable.");
+	case ROOTS_NONE:
+		fail(MATHO_NO_SOLUTION, "There is no solution for the variable.");
+	case ROOTS_FALSE:
+		fail(MATHO_UNSOLVED, "The solutions found are not real or do not satisfy the relation.");
+	case ROOTS_UNSOLVED:
+		fail(MATHO_UNSOLVED, "Unable to solve for the variable.");
+	}
+	for (i = 0; i < n; i++) {
+		e = new_expression(a->relation, rhs[roots[i].en], n_rhs[roots[i].en]);
+		e->conditional = roots[i].conditional;
+		if (last)
+			last->next = e;
+		else
+			a->result = e;
+		last = e;
+	}
+}
+
+EXPORT const matho_expression *
+matho_solve (matho_relation *relation, int variable, matho_error *error)
+{
+	task_arguments	a;
+
+	memset(&a, 0, sizeof(a));
+	a.relation = relation;
+	a.variable = variable;
+	return run(solve_task, &a, error) ? a.result : NULL;
+}
+
+EXPORT const matho_expression *
+matho_next (const matho_expression *root)
+{
+	return root ? root->next : NULL;
+}
+
+EXPORT int
+matho_conditional (const matho_expression *root)
+{
+	return root ? root->conditional : false;
+}
+
+static void
+residual_task (void *argument)
+{
+	task_arguments	*a = (task_arguments *) argument;
+	int		i, en, n;
+
+	if (a->relation == NULL)
+		fail(MATHO_BAD_ARGUMENT, "Relation missing.");
+	en = load_relation(a->relation);
+	n = n_lhs[en];
+	if (n + 1 + n_rhs[en] > n_tokens)
+		error_huge();
+	blt(&lhs[en][n+1], rhs[en], n_rhs[en] * sizeof(token_type));
+	n_lhs[en] += 1 + n_rhs[en];
+	for (i = 0; i < n_lhs[en]; i++)
+		lhs[en][i].level++;
+	lhs[en][n].level = 1;
+	lhs[en][n].kind = OPERATOR;
+	lhs[en][n].token.operatr = MINUS;
+	organize(lhs[en], &n_lhs[en]);
+	a->result = new_expression(a->relation, lhs[en], n_lhs[en]);
+}
+
+EXPORT const matho_expression *
+matho_residual (matho_relation *relation, matho_error *error)
+{
+	task_arguments	a;
+
+	memset(&a, 0, sizeof(a));
+	a.relation = relation;
+	return run(residual_task, &a, error) ? a.result : NULL;
+}
+
+static void
+derivative_task (void *argument)
+{
+	task_arguments	*a = (task_arguments *) argument;
+	root_type	roots[MAX_ROOTS];
+	int		en;
+	long		result;
+
+	if (a->expression == NULL)
+		fail(MATHO_BAD_ARGUMENT, "Expression missing.");
+	a->relation = a->expression->relation;
+	if (a->variable < 0 || a->variable >= a->relation->n_names)
+		fail(MATHO_BAD_ARGUMENT, "There is no such variable.");
+	load_names((const char *const *) a->relation->names, a->relation->n_names);
+	en = next_espace();
+	load_side(lhs[en], &n_lhs[en], a->expression->tokens, a->expression->n_tokens);
+	if (!differentiate(lhs[en], &n_lhs[en], VAR_OFFSET + a->variable))
+		fail(MATHO_UNSOLVED, "Unable to differentiate this.");
+	simp_trivial(lhs[en], &n_lhs[en]);
+	if (found_var(lhs[en], n_lhs[en], IMAGINARY))
+		fail(MATHO_UNSOLVED, "The derivative is not real.");
+/* This is for simplifying it, with the usual checks: */
+	result = VAR_OFFSET + a->relation->n_names;
+	var_names[a->relation->n_names] = copy_string("result", 6);
+	rhs[en][0] = zero_token;
+	rhs[en][0].kind = VARIABLE;
+	rhs[en][0].token.variable = result;
+	n_rhs[en] = 1;
+	if (find_roots(en, result, roots) == 1)
+		a->result = new_expression(a->relation, rhs[roots[0].en], n_rhs[roots[0].en]);
+	else if (exp_contains_nan(lhs[en], n_lhs[en]) || exp_contains_infinity(lhs[en], n_lhs[en]))
+		fail(MATHO_UNSOLVED, "The derivative is infinite.");
+	else
+		a->result = new_expression(a->relation, lhs[en], n_lhs[en]);
+}
+
+EXPORT const matho_expression *
+matho_derivative (const matho_expression *expression, int variable, matho_error *error)
+{
+	task_arguments	a;
+
+	memset(&a, 0, sizeof(a));
+	a.expression = expression;
+	a.variable = variable;
+	return run(derivative_task, &a, error) ? a.result : NULL;
+}
+
+/* ---------------- using expressions ---------------- */
+
+EXPORT const char *
+matho_text (const matho_expression *expression)
+{
+	return expression ? expression->text : NULL;
+}
+
+static void
+code_task (void *argument)
+{
+	task_arguments		*a = (task_arguments *) argument;
+	matho_expression	*e = (matho_expression *) a->expression;	/* only to store the result */
+	enum language_list	language;
+	int			i, en, len;
+
+	if (e == NULL)
+		fail(MATHO_BAD_ARGUMENT, "Expression missing.");
+	switch (a->language) {
+	case MATHO_C:
+		language = C;
+		break;
+	case MATHO_JAVA:
+		language = JAVA;
+		break;
+	case MATHO_PYTHON:
+		language = PYTHON;
+		break;
+	default:
+		fail(MATHO_BAD_ARGUMENT, "Unknown programming language.");
+	}
+	load_names(a->names ? a->names : (const char *const *) e->relation->names, e->relation->n_names);
+	exact_names = (a->names != NULL);
+	for (i = 1; language == JAVA && i < e->n_shown; i += 2) {
+		if (e->shown[i].token.operatr == FACTORIAL)
+			fail(MATHO_BAD_ARGUMENT, "Java has no function for factorials.");
+	}
+	en = next_espace();
+	load_side(lhs[en], &n_lhs[en], e->shown, e->n_shown);
+	free(e->code);
+	e->code = NULL;
+	len = list_code(lhs[en], &n_lhs[en], false, NULL, language, false);
+	e->code = (char *) allocate(len + 1);
+	list_code(lhs[en], &n_lhs[en], false, e->code, language, false);
+}
+
+EXPORT const char *
+matho_code (const matho_expression *expression, matho_language language, const char *const *names, matho_error *error)
+{
+	task_arguments	a;
+
+	memset(&a, 0, sizeof(a));
+	a.expression = expression;
+	a.language = language;
+	a.names = names;
+	return run(code_task, &a, error) ? expression->code : NULL;
+}
+
+/*
+ * Calculate a power in the same way as the code from list_code() does.
+ */
+static double
+power_of (double base, double exponent)
+{
+	double	numerator, denominator, d;
+
+	if (exponent == 2.0)
+		return base * base;
+	if (exponent == 3.0)
+		return base * base * base;
+	if (exponent == 4.0)
+		return base * base * base * base;
+	if (exponent == 0.5)
+		return sqrt(base);
+	if (fmod(exponent, 1.0) != 0.0 && f_to_fraction(exponent, &numerator, &denominator)) {
+		if (denominator == 1.0)
+			return pow(base, numerator);	/* 2.0000000000000004 is 2 */
+		if (denominator == 3.0 && numerator > 0.0) {
+			d = cbrt(base);
+			return (numerator == 1.0) ? d : pow(d, numerator);
+		}
+		if (base < 0.0 && fmod(denominator, 2.0) == 1.0 && fmod(numerator, 2.0) != 0.0)
+			return -pow(-base, exponent);
+	}
+	return pow(base, exponent);
+}
+
+/*
+ * Calculate an expression. This doesn't change anything in the engine.
+ */
+static double
+value_of (token_type *p1, int n, const double *values)
+{
+	int	i, start, op, level;
+	double	d, d2;
+
+	if (n == 1) {
+		if (p1->kind == CONSTANT)
+			return p1->token.constant;
+		if (p1->kind != VARIABLE)
+			return NAN;
+		if (p1->token.variable >= VAR_OFFSET)
+			return values[p1->token.variable - VAR_OFFSET];
+		return var_is_const(p1->token.variable, &d) ? d : NAN;
+	}
+	level = min_level(p1, n);
+	for (i = 1; i < n && p1[i].level > level; i += 2)
+		;
+	d = value_of(p1, i, values);
+	while (i < n) {
+		op = p1[i].token.operatr;
+		start = i + 1;
+		for (i += 2; i < n && p1[i].level > level; i += 2)
+			;
+		d2 = value_of(&p1[start], i - start, values);
+		switch (op) {
+		case PLUS:
+			d += d2;
+			break;
+		case MINUS:
+			d -= d2;
+			break;
+		case TIMES:
+			d *= d2;
+			break;
+		case DIVIDE:
+			d /= d2;
+			break;
+		case IDIVIDE:
+			d = trunc(d / d2);
+			break;
+		case MODULUS:
+			d = fmod(d, d2);
+			if (d < 0.0)
+				d += fabs(d2);
+			break;
+		case POWER:
+			if (start == 2 && p1[0].kind == VARIABLE && p1[0].token.variable == V_E) {
+				d = exp(d2);
+				break;
+			}
+			while (start < i && p1[start].kind == CONSTANT)
+				start += 2;
+			d = (start > i) ? power_of(d, d2) : pow(d, d2);		/* odd roots are for constants only */
+			break;
+		case FACTORIAL:
+			d = tgamma(d + 1.0);
+			break;
+		case LOGARITHM:
+			d = log(d);
+			break;
+		default:
+			return NAN;
+		}
+	}
+	return d;
+}
+
+EXPORT double
+matho_value (const matho_expression *expression, const double *values)
+{
+	return expression ? value_of(expression->shown, expression->n_shown, values) : NAN;
+}
+
+/* ---------------- the engine ---------------- */
+
+EXPORT unsigned long
+matho_limit (unsigned long limit)
+{
+	unsigned long	old = work_limit;
+
+	work_limit = limit;
+	return old;
+}
+
+EXPORT void
+matho_abort (void)
+{
+	abort_requested = true;
+	abort_flag = true;
+}
+
+EXPORT const char *
+matho_version (void)
 {
 #ifdef	GIT_HASH
 	return VERSION " " GIT_HASH;
@@ -56,317 +746,11 @@ matho_version(void)
 #endif
 }
 
-/** 3
- * matho_outfile - Redirect Mathomatic output to a stdio stream
- * Set the stream that Mathomatic writes all command output and
- * messages to. matho_init(3) initializes it to stdout.
- * The redirection stays in effect until the next call to this function.
- *
- * Returns the previously set output stream, so it can be restored later.
- *
- * If "fp" is NULL, nothing is changed and the currently set output
- * stream is returned, so this function can be used as a query.
- */
-EXPORT FILE *
-matho_outfile (FILE *fp)
-{
-	FILE *old = gfp;
-	if (fp) {
-		default_out = fp;
-		gfp = default_out;
-	}
-	return old;
-}
-
-/** 3
- * matho_clear - Erase all equation spaces so they can be reused
- * Mathomatic only has a limited number of equation spaces.
- * Similar to a restart, recommended after each group of symbolic math operations.
- * Currently this is the same as entering the command "clear all".
- *
- * matho_init(3) must have been called only one time before this
- * to initialize the Mathomatic symbolic math engine.
- */
 EXPORT void
-matho_clear(void)
+matho_cleanup (void)
 {
-	clear_all();
-}
-
-/** 3
- * matho_process - Process Mathomatic command or expression input
- * Process a Mathomatic command or enter an expression into an equation space.
- * The command or expression ASCII string is given as "input",
- * the resulting output string is stored in "*outputp".
- *
- * matho_init(3) must have been called only one time before this
- * to initialize the Mathomatic symbolic math engine.
- * Use matho_clear(3) as many times as you want to restart Mathomatic
- * for the next group of operations.
- *
- * This function works just like typing something into the Mathomatic prompt.
- * To only parse any expression or equation and store it, use matho-parse(3).
- *
- * If this returns true (non-zero), the command or input was successful,
- * and the resulting expression output string is stored in "*outputp".
- * That is a malloc()ed text string which must be free()d after use
- * to return the memory used by the string.
- * The equation number of the equation space that the output expression
- * is additionally stored in (if any) is available in the global "result_en",
- * otherwise result_en = -1.
- *
- * If this returns false, the command or input failed and a text error
- * message is always stored in "*outputp".
- * The error message is a constant string and should NOT be free()d.
- *
- * Some commands, like the set command, will return no output when successful,
- * setting "*outputp" to NULL.
- *
- * The resulting output string can safely be ignored by calling
- * this function with "outputp" set to NULL.
- */
-EXPORT int
-matho_process(char *input, char **outputp)
-{
-	int	i;
-	int	rv;
-
-	if (outputp)
-		*outputp = NULL;
-	result_str = NULL;
-	result_en = -1;
-	error_str = NULL;
-	warning_str = NULL;
-	if (input == NULL)
-		return false;
-	input = strdup(input);
-	if (input == NULL) {
-		error(_("Out of memory (can't malloc(3))."));
-		if (outputp)
-			*outputp = (char *) error_str;
-		return false;
+	if (engine_ready) {
+		free_mem();
+		engine_ready = false;
 	}
-	work_done = 0;
-	abort_flag = false;
-	if ((i = setjmp(jmp_save)) != 0) {
-		clean_up();	/* Mathomatic processing was interrupted, so do a clean up. */
-		if (i == 14) {
-			error(_("Expression too large."));
-		}
-		if (outputp) {
-			if (error_str) {
-				*outputp = (char *) error_str;
-			} else {
-				*outputp = _("Processing was interrupted.");
-			}
-		}
-		free_result_str();
-		free(input);
-		previous_return_value = 0;
-		return false;
-	}
-	set_error_level(input);
-	rv = process(input);
-	if (rv) {
-		if (outputp) {
-			*outputp = result_str;
-		} else {
-			if (result_str) {
-				free(result_str);
-				result_str = NULL;
-			}
-		}
-	} else {
-		if (outputp) {
-			if (error_str) {
-				*outputp = (char *) error_str;
-			} else {
-				*outputp = _("Unknown error.");
-			}
-		}
-		free_result_str();
-	}
-	free(input);
-	return rv;
-}
-
-/** 3
- * matho_parse - Process Mathomatic expression or equation input
- * Parse a mathematical equation or expression and store in the next available equation space,
- * making it the current equation.
- * Afterwards, it can be operated on by Mathomatic commands using matho_process(3).
- *
- * matho_init(3) must have been called only one time before this
- * to initialize the Mathomatic symbolic math engine.
- * Use matho_clear(3) as many times as you want to restart Mathomatic
- * for the next group of operations.
- *
- * The input and output ASCII strings are expressions, if successful.
- * The expression or equation string to enter is in "input",
- * the resulting output string is stored in "*outputp".
- * The equation number of the equation space that the output expression
- * is additionally stored in (if any) is available in the global "result_en",
- * otherwise result_en = -1.
- *
- * Works the same as matho_process(3), except commands are not allowed,
- * so that variables are not ever confused with commands.
- * In fact, this function is currently set to only allow
- * entry and storage of expressions and equations.
- * It is an error if anything follows a semicolon or line break.
- *
- * Returns true (non-zero) if successful.
- */
-EXPORT int
-matho_parse(char *input, char **outputp)
-{
-	int	i;
-	int	rv;
-
-	if (outputp)
-		*outputp = NULL;
-	result_str = NULL;
-	result_en = -1;
-	error_str = NULL;
-	warning_str = NULL;
-	if (input == NULL)
-		return false;
-	input = strdup(input);
-	if (input == NULL) {
-		error(_("Out of memory (can't malloc(3))."));
-		if (outputp)
-			*outputp = (char *) error_str;
-		return false;
-	}
-	work_done = 0;
-	abort_flag = false;
-	if ((i = setjmp(jmp_save)) != 0) {
-		clean_up();	/* Mathomatic processing was interrupted, so do a clean up. */
-		if (i == 14) {
-			error(_("Expression too large."));
-		}
-		if (outputp) {
-			if (error_str) {
-				*outputp = (char *) error_str;
-			} else {
-				*outputp = _("Processing was interrupted.");
-			}
-		}
-		free_result_str();
-		free(input);
-		return false;
-	}
-	if (set_error_level(input)) {
-		error(_("Only one relation is allowed, but there is more after \";\" or a line break."));
-		if (outputp)
-			*outputp = (char *) error_str;
-		free(input);
-		return false;
-	}
-	i = next_espace();
-#if	1	/* Leave this as 1 if you want to be able to enter single variable or constant expressions with no solving or selecting. */
-	rv = parse(i, input);	/* All set auto options ignored. */
-#else
-	rv = process_parse(i, input);	/* All set auto options respected. */
-#endif
-	if (rv) {
-		if (outputp) {
-			*outputp = result_str;
-		} else {
-			if (result_str) {
-				free(result_str);
-				result_str = NULL;
-			}
-		}
-	} else {
-		if (outputp) {
-			if (error_str) {
-				*outputp = (char *) error_str;
-			} else {
-				*outputp = _("Unknown error.");
-			}
-		}
-		free_result_str();
-	}
-	free(input);
-	return rv;
-}
-
-/** 3
- * matho_current_eqn - Get the current equation space number
- * Return the number of the current equation space (origin 0).
- *
- * Equivalent to reading the global variable "cur_equation",
- * which is not exported by the shared library.
- */
-EXPORT int
-matho_current_eqn(void)
-{
-  return cur_equation;
-}
-
-/** 3
- * matho_result_eqn - Get the equation number of the last result
- * Return the number of the equation space that the result of the last
- * call to matho_process(3) or matho_parse(3) was additionally stored in,
- * otherwise -1 for no equation number associated with the result.
- *
- * Equivalent to reading the global variable "result_en",
- * which is not exported by the shared library.
- */
-EXPORT int
-matho_result_eqn(void)
-{
-  return result_en;
-}
-
-/** 3
- * matho_warning - Get the warning message from the last command
- * Return the optional warning message generated by the last command,
- * or NULL if there was none.
- * The warning message is a constant string and should NOT be free()d.
- *
- * Equivalent to reading the global variable "warning_str",
- * which is not exported by the shared library.
- */
-EXPORT const char *
-matho_warning(void)
-{
-  return warning_str;
-}
-
-/** 3
- * matho_limit - Limit the effort of each call to the library
- * Set how much work a single call to matho_process(3) or matho_parse(3)
- * may do before it fails with the message "Effort limit exceeded.".
- * The unit is one expression element going through one simplification
- * step, a million of them take between 0.1 and 1 seconds.
- * The default is 40 million; 0 means no limit.
- *
- * Because the effort is counted and not timed, the same input always
- * has the same outcome, on every machine.
- *
- * Returns the previous limit.
- */
-EXPORT unsigned long
-matho_limit(unsigned long limit)
-{
-	unsigned long	old = work_limit;
-
-	work_limit = limit;
-	return old;
-}
-
-/** 3
- * matho_abort - Abort the call in progress
- * Make the matho_process(3) or matho_parse(3) call that is currently
- * running in another thread, or that was interrupted by a signal,
- * return soon with the message "Processing was interrupted.".
- *
- * This does nothing if no call is in progress.
- * It is the only library function that may be called at any time.
- */
-EXPORT void
-matho_abort(void)
-{
-	abort_flag = true;
 }

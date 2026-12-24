@@ -54,6 +54,7 @@ complex_fixup (
 	return false;
 }
 
+#if	!LIBRARY
 /*
  * Add two complex numbers (a + b)
  * and return the complex number result.
@@ -80,6 +81,7 @@ complex_negate (complexs a)
 	a.im = -a.im;
 	return(a);
 }
+#endif
 
 /*
  * Multiply two complex numbers (a * b)

@@ -4,6 +4,8 @@
  * Solves a list of typical trading relations and many random relations for
  * their variables. Each root is checked numerically against the relation
  * with the evaluator in this file, which shares no code with the library.
+ * So are the results of matho_value(), and the marks of conditional roots.
+ * Typical relations without a formula are solved with Newton's method instead.
  * Everything is reproducible, there is no dependence on time or rand(3).
  *
  * Usage: score_test score-file [code-file]
@@ -14,8 +16,8 @@
  * After changing the relations here, the numbers can't be compared any more
  * and the test fails until a new line is appended.
  *
- * The code-file is set to a C program, which compares the output of the
- * "code c" command with the solution. See lib_test.sh, which runs all this.
+ * The code-file is set to a C program, which compares the output of matho_code()
+ * with the solution. See lib_test.sh, which runs all this.
  */
 
 #include <stdio.h>
@@ -28,7 +30,7 @@
 #define	N_RANDOM	3000	/* number of random relations */
 #define	N_POINTS	32	/* number of points at which roots are checked */
 #define	MAX_NAMES	24
-#define	MAX_TEXT	20000
+#define	MAX_ROOTS	64
 
 typedef long double	real;	/* more precise than the library */
 
@@ -86,12 +88,6 @@ name_index(const char *name)
 	snprintf(names[n_names], sizeof(names[0]), "%s", name);
 	values[n_names] = 0;
 	return n_names++;
-}
-
-static int
-is_sign(const char *name)
-{
-	return strncmp(name, "sign", 4) == 0;
 }
 
 /* ---------------- evaluator for Mathomatic expressions ---------------- */
@@ -164,12 +160,19 @@ operand(void)
 		fprintf(stderr, "can't evaluate: %s\n", pos);
 		exit(2);
 	}
+	if (*pos == '(') {
+		r = operand();
+		if (strcmp(name, "ln") == 0)
+			return logl(r);
+		if (strcmp(name, "exp") == 0)
+			return expl(r);
+		fprintf(stderr, "can't evaluate function: %s\n", name);
+		exit(2);
+	}
 	if (strcmp(name, "e") == 0)
 		return expl(1);
 	if (strcmp(name, "pi") == 0)
 		return acosl(-1);
-	if (strcmp(name, "i") == 0 || strcmp(name, "inf") == 0 || strcmp(name, "nan") == 0)
-		return NAN;
 	return values[name_index(name)];
 }
 
@@ -282,59 +285,58 @@ satisfied(const char *relation, int v, real root)
 
 /* ---------------- solving and scoring ---------------- */
 
-static char	solution[MAX_TEXT], code[MAX_TEXT];
-
-static int
-run(int parse, const char *input, char *output, size_t size)
-{
-	char	buf[500], *cp = NULL;
-	int	rv;
-
-	snprintf(buf, sizeof(buf), "%s", input);
-	rv = parse ? matho_parse(buf, &cp) : matho_process(buf, &cp);
-	if (output)
-		snprintf(output, size, "%s", cp ? cp : "");
-	if (rv && cp)
-		free(cp);
-	return rv;
-}
-
 enum { REFUSED, SOLVED, FALSE_ROOT, MISSED_ROOT };
 
 static FILE	*code_file;
 static int	n_code;
+static int	n_unmarked;		/* number of conditional roots that are not marked as such */
+static int	n_wrong_values;		/* number of roots where matho_value() is wrong */
+static int	verbose;
 
-/* Add a comparison of the generated code with the solution to the code file. */
+static char	solution[100000];	/* all roots, for display */
+
+/* Set list[] to the current values in the order of the variables of the relation. */
 static void
-emit(const char *relation, const char *variable, int v, const char *right)
+get_values(const matho_relation *r, double *list)
 {
-	int	i, k, n = 0;
-	real	r;
-	const char	*cp = strchr(code, '=');
+	int	i;
 
-	if (code_file == NULL || cp == NULL)
+	for (i = 0; i < matho_variable_count(r); i++)
+		list[i] = (double) values[name_index(matho_variable_name(r, i))];
+}
+
+/*
+ * Add a comparison of the generated code with matho_value() to the code file.
+ * They have to agree everywhere, also about where there is no real value.
+ */
+static void
+emit(const matho_relation *relation, const char *text, const char *variable, const matho_expression *root)
+{
+	double		list[MAX_NAMES];
+	int		i, k;
+	matho_error	error;
+	const char	*code = matho_code(root, MATHO_C, NULL, &error);
+
+	if (code == NULL) {
+		printf("FAIL: no code: %s for %s: %s\n", text, variable, error.message);
+		n_wrong_values++;
 		return;
-	for (k = 0; k < 40 && n < 3; k++) {
+	}
+	if (code_file == NULL)
+		return;
+	fprintf(code_file, "static void t%d(void) {\n", n_code++);
+	for (k = 0; k < 4; k++) {
 		for (i = 0; i < n_names; i++)
-			values[i] = is_sign(names[i]) ? 1 : (real) (double) sample(k % 2);
-		r = evaluate(right);
-		if (!isfinite(r) || !satisfied(relation, v, r))
-			continue;		/* not a root here, the code may return NaN */
-		if (n++ == 0)
-			fprintf(code_file, "static void t%d(void) {\n", n_code);
+			values[i] = (real) (double) sample(k);
+		get_values(relation, list);
 		fprintf(code_file, " {");
 		for (i = 0; i < n_names; i++)
 			fprintf(code_file, " double %s = %.17g;", names[i], (double) values[i]);
 		for (i = 0; i < n_names; i++)
 			fprintf(code_file, " (void) %s;", names[i]);
-		fprintf(code_file, "\n check(\"%s for %s\", %.17g, %s }\n", relation, variable, (double) r, cp + 1);
-		fseek(code_file, -4, SEEK_CUR);		/* replace ";" with the end of the call */
-		fprintf(code_file, "); }\n");
+		fprintf(code_file, "\n check(\"%s for %s\", %.17g, %s); }\n", text, variable, matho_value(root, list), code);
 	}
-	if (n) {
-		fprintf(code_file, "}\n");
-		n_code++;
-	}
+	fprintf(code_file, "}\n");
 }
 
 /*
@@ -344,51 +346,94 @@ emit(const char *relation, const char *variable, int v, const char *right)
 static int
 solve(const char *relation, const char *variable, const char *left)
 {
-	char		command[100];
-	const char	*right;
-	int		signs[MAX_NAMES], good[16], bad[16];
-	int		n_signs = 0, hits, tries, i, j, k, v;
-	real		root, wanted, size;
+	matho_relation		*r;
+	matho_error		error;
+	const matho_expression	*root[MAX_ROOTS], *e, *residual;
+	int			good[MAX_ROOTS], bad[MAX_ROOTS], wrong[MAX_ROOTS], n_nan[MAX_ROOTS];
+	int			n_roots = 0, n_residual = 0, result = SOLVED, hits, tries, i, j, k, v;
+	double			list[MAX_NAMES], value;
+	real			x, wanted, size;
 
-	matho_clear();
-	snprintf(command, sizeof(command), "solve verifiable %s", variable);
-	if (!run(1, relation, NULL, 0) || !run(0, command, solution, sizeof(solution)))
+	r = matho_relation_new(relation, NULL, &error);
+	if (r == NULL) {
+		printf("FAIL: can't read %s: %s\n", relation, error.message);
+		exit(1);
+	}
+	for (i = 0; strcmp(matho_variable_name(r, i), variable) != 0; i++)
+		;
+	solution[0] = '\0';
+	for (e = matho_solve(r, i, &error); e && n_roots < MAX_ROOTS; e = matho_next(e)) {
+		root[n_roots++] = e;
+		i = strlen(solution);
+		snprintf(solution + i, sizeof(solution) - i, "%s%s%s", i ? "; " : "", matho_text(e), matho_conditional(e) ? " ?" : "");
+	}
+	if (n_roots == 0) {
+		matho_relation_free(r);
 		return REFUSED;
-	if (!run(0, "code c", code, sizeof(code)) || strlen(solution) >= sizeof(solution) - 1)
-		return REFUSED;
+	}
 	n_names = 0;
 	v = name_index(variable);
 	difference(relation, &size);			/* this makes the variables known */
-	right = strstr(solution, " = ") + 3;
-	evaluate(right);
-	for (i = 0; i < n_names; i++) {
-		if (is_sign(names[i]) && n_signs < 4)
-			signs[n_signs++] = i;
-	}
 	memset(good, 0, sizeof(good));
 	memset(bad, 0, sizeof(bad));
-/* Every combination of signs has to give a root somewhere: */
+	memset(wrong, 0, sizeof(wrong));
+	memset(n_nan, 0, sizeof(n_nan));
+	residual = matho_residual(r, &error);
+/* Every root has to be right somewhere: */
 	for (k = 0; k < N_POINTS; k++) {
 		for (i = 0; i < n_names; i++)
-			values[i] = sample(k);
-		for (j = 0; j < 1 << n_signs; j++) {
-			for (i = 0; i < n_signs; i++)
-				values[signs[i]] = (j >> i & 1) ? 1 : -1;
-			root = evaluate(right);
-			if (!isfinite(root))
+			values[i] = (real) (double) sample(k);
+		get_values(r, list);
+		x = difference(relation, &size);
+		value = matho_value(residual, list);
+		if ((isnan(value) ? !isnan((double) x) : !(fabsl(value - x) <= 1e-6L * size || value == (double) x))
+		    && ++n_residual == 3) {		/* less may be due to cancellation */
+			n_wrong_values++;
+			printf("FAIL: wrong residual: %s: %.17g instead of %.17Lg\n", relation, value, x);
+		}
+		for (j = 0; j < n_roots; j++) {
+			x = evaluate(matho_text(root[j]));
+			if (!isfinite(x))
 				continue;
-			if (satisfied(relation, v, root))
+			if (satisfied(relation, v, x)) {
 				good[j]++;
-			else
+				value = matho_value(root[j], list);
+				if (isnan(value))
+					n_nan[j]++;	/* right for even powers of odd roots of negative numbers */
+				else if (!(fabsl(value - x) <= 1e-6L * (1 + fabsl(x))))
+					wrong[j]++;
+			} else {
 				bad[j]++;
+			}
 		}
 	}
-	for (j = 0; j < 1 << n_signs; j++) {
+	for (j = 0; j < n_roots; j++) {
+/* Some are right only in a small range, look for it at points with the wanted root known: */
+		for (k = 0; k < 1000 && good[j] == 0 && bad[j] >= 4 && left; k++) {
+			for (i = 0; i < n_names; i++)
+				values[i] = (real) (double) sample(k);
+			wanted = values[v];
+			i = name_index(left);
+			values[i] = 0;
+			values[i] = -difference(relation, &size);
+			x = evaluate(matho_text(root[j]));
+			if (fabsl(x - wanted) <= 1e-6L * fabsl(wanted) && satisfied(relation, v, x))
+				good[j]++;
+		}
 		if (good[j] == 0 && bad[j] >= 4)
-			return FALSE_ROOT;
+			result = FALSE_ROOT;
+		else if (bad[j] >= 4 && !matho_conditional(root[j])) {	/* less may be due to cancellation */
+			n_unmarked++;
+			if (verbose)
+				printf("not marked as conditional: %s for %s: %s\n", relation, variable, matho_text(root[j]));
+		}
+		if (wrong[j] > good[j] / 4 || (n_nan[j] == good[j] && good[j] >= 4)) {		/* some may be due to cancellation */
+			n_wrong_values++;
+			printf("FAIL: wrong value: %s for %s: %s\n", relation, variable, matho_text(root[j]));
+		}
 	}
 /* Any value of the variable has to be among the roots: */
-	if (left && strcmp(left, variable) != 0) {
+	if (result == SOLVED && left && strcmp(left, variable) != 0) {
 		for (k = tries = hits = 0; k < N_POINTS; k++) {
 			for (i = 0; i < n_names; i++)
 				values[i] = (real) (rnd(4000) + 200) / 1009 + i * 1e-4L;	/* all different */
@@ -399,22 +444,74 @@ solve(const char *relation, const char *variable, const char *left)
 			if (!isfinite(values[i]) || fabsl(values[i]) > 1e8L || fabsl(values[i]) < 1e-6L)
 				continue;
 			tries++;
-			for (j = 0; j < 1 << n_signs; j++) {
-				for (i = 0; i < n_signs; i++)
-					values[signs[i]] = (j >> i & 1) ? 1 : -1;
-				values[v] = 0;
-				root = evaluate(right);
-				if (fabsl(root - wanted) <= 1e-6L * (1 + fabsl(wanted))) {
+			values[v] = 0;
+			for (j = 0; j < n_roots; j++) {
+				x = evaluate(matho_text(root[j]));
+				if (fabsl(x - wanted) <= 1e-6L * (1 + fabsl(wanted))) {
 					hits++;
 					break;
 				}
 			}
 		}
 		if (hits < tries)
-			return MISSED_ROOT;
+			result = MISSED_ROOT;
 	}
-	emit(relation, variable, v, right);
-	return SOLVED;
+	if (result == SOLVED) {
+		for (j = 0; j < n_roots; j++)
+			emit(r, relation, variable, root[j]);
+	}
+	matho_relation_free(r);
+	return result;
+}
+
+/*
+ * Solve a relation numerically, for the case that there is no formula.
+ * This shows how to use the residual and its derivative in Newton's method.
+ *
+ * Return true if this finds the root at several points.
+ */
+static int
+iterate(const char *relation, const char *variable, const char *left)
+{
+	matho_relation		*r;
+	matho_error		error;
+	const matho_expression	*residual, *derivative;
+	int			i, k, v, w, step, found = 0;
+	double			list[MAX_NAMES], x, wanted, d;
+	real			size;
+
+	r = matho_relation_new(relation, NULL, &error);
+	for (v = 0; strcmp(matho_variable_name(r, v), variable) != 0; v++)
+		;
+	residual = matho_residual(r, &error);
+	derivative = matho_derivative(residual, v, &error);
+	if (derivative) {
+		n_names = 0;
+		difference(relation, &size);
+		for (k = 0; k < 10; k++) {
+			for (i = 0; i < n_names; i++)
+				values[i] = (real) (rnd(400) + 20) / 1009;
+			w = name_index(left);
+			values[w] = 0;
+			values[w] = -difference(relation, &size);
+			get_values(r, list);
+			wanted = list[v];
+			x = 1.3 * wanted;		/* some guess */
+			for (step = 0; step < 50; step++) {
+				list[v] = x;
+				d = matho_value(residual, list) / matho_value(derivative, list);
+				if (!isfinite(d))
+					break;
+				x -= d;
+				if (fabs(d) <= 1e-14 * fabs(x))
+					break;
+			}
+			if (fabs(x - wanted) <= 1e-9 * fabs(wanted))
+				found++;
+		}
+	}
+	matho_relation_free(r);
+	return found == 10;
 }
 
 /* ---------------- the relations ---------------- */
@@ -483,7 +580,7 @@ random_expression(char *cp, size_t size, int depth)
 
 /* ---------------- main ---------------- */
 
-enum { N_SCORES = 7 };
+enum { N_SCORES = 9 };
 
 static const struct {
 	const char	*name;
@@ -495,7 +592,9 @@ static const struct {
 	{ "random", 0 },
 	{ "solved", 1 },
 	{ "with false root", -1 },
-	{ "with missing root", -1 }
+	{ "with missing root", -1 },
+	{ "conditional roots not marked", -1 },
+	{ "typical unknowns solved by iteration", 1 }
 };
 
 int
@@ -503,22 +602,25 @@ main(int argc, char **argv)
 {
 	int		score[N_SCORES], old[N_SCORES], s[N_SCORES];
 	int		i, j, n, rv, complete, worse = 0, better = 0, found = 0, other = 0;
+	char		*cp, *end;
 	char		relation[1000], expression[900], list[MAX_NAMES][32], line[500];
 	const char	*version, *left;
 	FILE		*fp;
 	real		size;
 	unsigned long	n_relation = 0;
 
-	if (argc < 2 || !matho_init())
+	if (argc < 2)
 		return 2;
 	if (argc > 2) {
 		if ((code_file = fopen(argv[2], "w+")) == NULL)
 			return 2;
 		fprintf(code_file, "#include <stdio.h>\n#include <math.h>\nstatic int bad;\n"
+		    "#define nan NAN\n#define inf INFINITY\n"
 		    "static void check(const char *what, double expected, double d) {\n"
-		    " if (!(fabs(d - expected) <= 1e-6 * (1 + fabs(expected)))) {\n"
+		    " if (d != expected && !(isnan(d) && isnan(expected)) && !(fabs(d - expected) <= 1e-9 * (1 + fabs(expected)))) {\n"
 		    "  printf(\"FAIL: code: %%s: %%.17g instead of %%.17g\\n\", what, d, expected); bad++; } }\n");
 	}
+	verbose = (argc > 3);
 	memset(score, 0, sizeof(score));
 	matho_limit(2000000);
 	for (i = 0; typical[i]; i++) {
@@ -537,6 +639,11 @@ main(int argc, char **argv)
 			if (rv == SOLVED) {
 				score[1]++;
 			} else {
+				if (rv == REFUSED && iterate(typical[i], list[j], left ? left : list[0])) {
+					score[8]++;
+					printf("no formula, but can be iterated: %s for %s\n", typical[i], list[j]);
+					continue;
+				}
 				complete = 0;
 				printf("todo: %s for %s: %s\n", typical[i], list[j],
 				    rv == REFUSED ? "refused" : rv == FALSE_ROOT ? "false root" : "missing root");
@@ -563,16 +670,17 @@ main(int argc, char **argv)
 			break;
 		case FALSE_ROOT:
 			score[5]++;
-			if (argc > 3)
+			if (verbose)
 				printf("false root: %s for %s: %s\n", relation, line, solution);
 			break;
 		case MISSED_ROOT:
 			score[6]++;
-			if (argc > 3)
+			if (verbose)
 				printf("missing root: %s for %s: %s\n", relation, line, solution);
 			break;
 		}
 	}
+	score[7] = n_unmarked;
 	if (code_file) {
 		fprintf(code_file, "int main(void) {\n");
 		for (i = 0; i < n_code; i++)
@@ -584,16 +692,21 @@ main(int argc, char **argv)
 /* compare with the last recorded score */
 	if ((fp = fopen(argv[1], "r")) != NULL) {
 		while (fgets(line, sizeof(line), fp)) {
-			if (line[0] != '#' && sscanf(line, "%d %d %d %d %d %d %d", &s[0], &s[1], &s[2], &s[3], &s[4], &s[5], &s[6]) == N_SCORES) {
+			for (i = 0, cp = line; i < N_SCORES; i++, cp = end) {
+				s[i] = strtol(cp, &end, 10);
+				if (end == cp || !isspace((unsigned char) *end))
+					break;
+			}
+			if (i) {		/* old lines have fewer numbers */
 				memcpy(old, s, sizeof(old));
-				found = 1;
+				found = i;
 			}
 		}
 		fclose(fp);
 	}
 	for (i = 0; i < N_SCORES; i++) {
 		printf("score: %5d %s", score[i], score_info[i].name);
-		if (found && score[i] != old[i]) {
+		if (i < found && score[i] != old[i]) {
 			printf(" (was %d)", old[i]);
 			if (score_info[i].better == 0)
 				other++;
@@ -609,18 +722,17 @@ main(int argc, char **argv)
 		printf("FAIL: the relations are not the recorded ones, append this line to the score file:\n");
 	} else if (worse) {
 		printf("FAIL: score is worse than recorded\n");
-	} else if (better || !found) {
+	} else if (better || found < N_SCORES) {
 		printf("ok: score is better than recorded, append this line to the score file:\n");
 	} else {
 		printf("ok: score is as recorded\n");
 	}
-	if (other || worse || better || !found) {
+	if (other || worse || better || found < N_SCORES) {
 		printf("score line:");
 		for (i = 0; i < N_SCORES; i++)
 			printf(" %d", score[i]);
 		printf(" %s\n", version);
 	}
-	matho_clear();
-	free_mem();
-	return other || worse;
+	matho_cleanup();
+	return other || worse || n_wrong_values;
 }

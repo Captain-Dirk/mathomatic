@@ -24,6 +24,8 @@ George Gesslein II, P.O. Box 224, Lansing, NY  14882-0224  USA.
 
 #include "includes.h"
 
+#if	!LIBRARY	/* This comments out this whole file if compiling as the symbolic math library. */
+
 static int integrate_sub(token_type *equation, int *np, int loc, int eloc, long v);
 static int laplace_sub(token_type *equation, int *np, int loc, int eloc, long v);
 static int inv_laplace_sub(token_type *equation, int *np, int loc, int eloc, long v);
@@ -986,3 +988,5 @@ nintegrate_cmd (char *cp)
 	}
 	return return_result(i);
 }
+
+#endif

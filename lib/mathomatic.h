@@ -1,11 +1,26 @@
 /*
- * Include file for user programs using the Mathomatic symbolic math library API.
+ * Include file for programs using the Mathomatic symbolic math library,
+ * a solver for relations between real variables.
+ *
+ *	const char	*names[] = { "F", "S", "R", "T", NULL };
+ *	matho_error	error;
+ *	matho_relation	*relation = matho_relation_new("F = S*exp(R*T)", names, &error);
+ *	const matho_expression	*root;
+ *
+ *	for (root = matho_solve(relation, 2, &error); root; root = matho_next(root))
+ *		puts(matho_text(root));			// ln(F/S)/T
+ *	matho_relation_free(relation);
+ *
+ * The library writes nothing to any file, installs no signal handlers,
+ * and works the same in any locale.
+ *
+ * It has one symbolic math engine per process: functions with a matho_error argument,
+ * matho_limit() and matho_cleanup() use it, so only one thread at a time may call one of these.
+ * All others may be called at any time.
  */
 
 #ifndef MATHOMATIC_LIB_H
 #define MATHOMATIC_LIB_H
-
-#include <stdio.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -19,42 +34,117 @@ extern "C" {
 # endif
 #endif
 
-EXPORT int matho_init(void);				/* one-time Mathomatic initialization */
-EXPORT const char *matho_version(void);			/* version and git hash string, e.g. "17.0.1 430b037" */
-EXPORT FILE *matho_outfile (FILE *fp);			/* set output, return previous */
-EXPORT int matho_process(char *input, char **outputp);	/* Mathomatic command or expression input */
-EXPORT int matho_parse(char *input, char **outputp);	/* Mathomatic expression or equation input */
-EXPORT void matho_clear(void);				/* Restart Mathomatic quickly and cleanly, replaces clear_all(). */
+typedef enum matho_status {
+	MATHO_OK = 0,
+	MATHO_SYNTAX,			/* the text is not a relation, see the position */
+	MATHO_UNKNOWN_VARIABLE,		/* the text has a variable that is not in the list, see the position */
+	MATHO_ANY_VALUE,		/* the relation holds for any value of the variable */
+	MATHO_NO_SOLUTION,		/* no value of the variable satisfies the relation */
+	MATHO_UNSOLVED,			/* no formula found, find the root of matho_residual() numerically */
+	MATHO_LIMIT,			/* the effort limit was exceeded, see matho_limit() */
+	MATHO_ABORTED,			/* matho_abort() was called */
+	MATHO_TOO_LARGE,		/* the expressions got too large */
+	MATHO_NO_MEMORY,
+	MATHO_BAD_ARGUMENT,		/* mistake in the calling program */
+	MATHO_INTERNAL			/* bug in the library */
+} matho_status;
 
-EXPORT unsigned long matho_limit(unsigned long limit);	/* set effort limit for each call, 0 for none, return previous */
-EXPORT void matho_abort(void);				/* abort the call in progress in another thread */
+typedef struct matho_error {		/* set by every call that has it as an argument, which may be NULL */
+	matho_status	status;
+	int		position;	/* where in the text the error is, starting with 0, or -1 */
+	char		message[200];	/* in English, empty if there is no error */
+} matho_error;
 
-EXPORT void free_mem(void);	/* Free all allocated memory before quitting Mathomatic, if operating system doesn't when done. */
-				/* Mathomatic becomes unusable after free_mem(), until matho_init() is called again. */
-				/* Only Symbian OS is known to need a call to free_mem() before quitting. */
+typedef enum matho_language {
+	MATHO_C = 1,			/* or C++ */
+	MATHO_JAVA,
+	MATHO_PYTHON
+} matho_language;
 
-EXPORT int load_rc(int return_true_if_no_file, FILE *ofp);	/* Load Mathomatic startup set options from ~/.mathomaticrc, should allow "set save" to work. */
+typedef struct matho_relation matho_relation;		/* a relation, and all expressions made from it */
+typedef struct matho_expression matho_expression;	/* belongs to its relation, never freed separately */
 
-#if !SHARED_LIB
+/*
+ * Read a relation like "O = L1 - 2*L2 + L3".
+ *
+ * Known are the operators + - * / ^ (or **), // (truncating division), % (modulus), ! and |x|,
+ * the functions sqrt, cbrt, abs, exp and ln, and the constants e and pi.
+ *
+ * "variables" is a NULL terminated list with the names of all variables that may be used.
+ * They have the numbers 0, 1, ... everywhere in this interface. Upper and lower case differ.
+ * Without a list, all names in the text are variables, numbered in the order they appear.
+ * There may be up to 1000 in a relation, and about 100 parentheses inside each other.
+ *
+ * Returns NULL if there is an error. Free the relation with matho_relation_free().
+ */
+EXPORT matho_relation *matho_relation_new(const char *text, const char *const *variables, matho_error *error);
+EXPORT void matho_relation_free(matho_relation *relation);
 
-extern int cur_equation;	/* current equation space number (origin 0) */
+EXPORT int matho_variable_count(const matho_relation *relation);
+EXPORT const char *matho_variable_name(const matho_relation *relation, int variable);	/* NULL if out of range */
+EXPORT int matho_variable_used(const matho_relation *relation, int variable);		/* true if it is in the relation */
 
-extern int result_en;		/* Equation number of the API's returned result, */
-				/* if the result is also stored in an equation space, */
-				/* otherwise -1 for no equation number associated with result. */
-				/* Set by the last call to matho_parse() or matho_process(). */
-				/* Useful if you want to know where the result string is from, */
-				/* to act on it with further commands. */
+/*
+ * Solve the relation for a variable. The result is the first root, get others with matho_next().
+ *
+ * There are only real roots, which were checked at many points with rounding errors in mind.
+ * A root is conditional, if it does not satisfy the relation for some values of the other variables,
+ * like X = Y^2 for Y = sqrt(X) with negative Y. Then the caller has to check the residual.
+ * The first root is the one that is right most often if all variables are positive.
+ *
+ * Returns NULL if there are no roots, the status is the reason.
+ */
+EXPORT const matho_expression *matho_solve(matho_relation *relation, int variable, matho_error *error);
+EXPORT const matho_expression *matho_next(const matho_expression *root);		/* NULL if there are no more */
+EXPORT int matho_conditional(const matho_expression *root);
 
-extern const char *warning_str;	/* optional warning message generated by the last command */
+/*
+ * The left minus the right side of the relation, which is 0 if the relation is satisfied.
+ * Together with its derivative, this is what Newton's method needs, if there is no formula.
+ */
+EXPORT const matho_expression *matho_residual(matho_relation *relation, matho_error *error);
 
-#else
+/* The derivative of any expression with respect to a variable. */
+EXPORT const matho_expression *matho_derivative(const matho_expression *expression, int variable, matho_error *error);
 
-EXPORT int matho_current_eqn(void);
-EXPORT int matho_result_eqn(void);
-EXPORT const char *matho_warning(void);
+/* The expression as text that matho_relation_new() understands. */
+EXPORT const char *matho_text(const matho_expression *expression);
 
-#endif
+/*
+ * The expression in a programming language.
+ * "names" is what to call the variables there, like { "X[0]", "X[1]" }, or NULL for their own names.
+ * The string is valid until the next call of this function for the same expression.
+ *
+ * C needs math.h, and Python "import math". Java has no function for factorials, so these are an error there.
+ * Where the result is not real, it is NaN in C and Java, but may be a complex number or an exception in Python.
+ */
+EXPORT const char *matho_code(const matho_expression *expression, matho_language language,
+    const char *const *names, matho_error *error);
+
+/*
+ * Calculate the expression, "values" are those of all variables of the relation. The same as the code does in C.
+ * The result is NaN if it is not real, and also for negative numbers to the power of 2/5 and the like,
+ * because these are usually the inverse of an even root. Only cube roots are calculated to any power.
+ */
+EXPORT double matho_value(const matho_expression *expression, const double *values);
+
+/*
+ * Set how much work a single call may do, and return the previous limit. 0 is no limit.
+ *
+ * The unit is one expression element going through one simplification step,
+ * a million of them take less than a second, often much less. The default is 40 million.
+ * As this is not measured in time, the same input always has the same outcome.
+ */
+EXPORT unsigned long matho_limit(unsigned long limit);
+
+/* Make the call in progress in another thread, or interrupted by a signal, return soon. */
+EXPORT void matho_abort(void);
+
+/* The version and source git hash if known, like "2.0.0 430b037". Use it in keys of cached results. */
+EXPORT const char *matho_version(void);
+
+/* Free the memory of the engine, it is allocated again when needed. Relations are not affected. */
+EXPORT void matho_cleanup(void);
 
 #ifdef __cplusplus
 }

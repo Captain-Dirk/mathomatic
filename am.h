@@ -164,6 +164,28 @@ typedef struct {		/* qsort(3) data structure for sorting Mathomatic variables */
 	int	count;		/* number of times the variable occurs */
 } sort_type;
 
+typedef struct {		/* a real root found by find_roots() */
+	int	en;		/* equation space it is in, solved for the variable */
+	int	conditional;	/* true if it does not satisfy the equation for some values of the other variables */
+	int	passed;		/* number of points at which it certainly satisfies the equation */
+	int	failed;		/* number of points at which it certainly does not */
+	int	not_real;	/* number of points at which the equation is not real for it */
+	int	lost;		/* number of points at which it is not real, but it was before simplifying */
+	int	likely;		/* number of points at which it seems to, but rounding errors are large */
+	int	unknown;	/* number of points at which nothing can be said */
+	int	found;		/* number of points at which it is the wanted value */
+	int	hits;		/* number of points with positive values only, where this is the wanted root, */
+	int	positive;	/* and where it is positive */
+} root_type;
+
+#define	MAX_ROOTS	64	/* maximum number of roots returned by find_roots() */
+
+/* return values of find_roots() if there are none: */
+#define	ROOTS_UNSOLVED	0	/* don't know how to solve this */
+#define	ROOTS_ANY	(-1)	/* any value solves the equation */
+#define	ROOTS_NONE	(-2)	/* no value solves the equation */
+#define	ROOTS_FALSE	(-3)	/* the solutions found are not real or do not satisfy the equation */
+
 /* A list of supported output languages for the code command: */
 enum language_list {
 	C = 1,      /* or C++ */

@@ -13,6 +13,7 @@ void check_err(void);
 int get_screen_size(void);
 int malloc_vscreen(void);
 int init_mem(void);
+void free_mem(void);
 int check_gvars(void);
 void init_gvars(void);
 void clean_up(void);
@@ -39,7 +40,6 @@ int current_not_defined(void);
 char *get_string(char *string, int n);
 int get_yes_no(void);
 int return_result(int en);
-void free_result_str(void);
 int is_all(char *cp);
 int get_range(char **cpp, int *ip, int *jp);
 int extra_characters(char *cp);
@@ -60,7 +60,7 @@ int exp_is_numeric(token_type *p1, int n1);
 int exp_is_absolute(token_type *p1, int n1);
 int check_divide_by_zero(double denominator);
 char *dirname_win(char *cp);
-EXPORT int load_rc(int return_true_if_no_file, FILE *ofp);
+int load_rc(int return_true_if_no_file, FILE *ofp);
 /* cmds.c */
 int plot_cmd(char *cp);
 int version_cmd(char *cp);
@@ -288,6 +288,12 @@ int rationalize(token_type *equation, int *np);
 int solve_espace(int want, int have);
 int solve_sub(token_type *wantp, int wantn, token_type *leftp, int *leftnp, token_type *rightp, int *rightnp);
 int remove_false_roots(int en, int orig, long v);
+#if LIBRARY
+int strn_case_compare(const char *cp1, const char *cp2, size_t n);
+int str_case_compare(const char *cp1, const char *cp2);
+int find_roots(int en, long v, root_type *roots);
+void simp_trivial(token_type *equation, int *np);
+#endif
 /* super.c */
 void group_proc(token_type *equation, int *np);
 int fractions_and_group(token_type *equation, int *np);

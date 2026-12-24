@@ -153,6 +153,7 @@ multiply_out_unique(void)
 	return d;
 }
 
+#if	!LIBRARY
 /*
  * Display the integer prime factors in the unique[] array, even if mangled.
  * Must have had a successful call to factor_one(value) previously,
@@ -316,6 +317,7 @@ list_factor (token_type *equation, int *np, int factor_flag)
 	}
 	return list_proc(equation, *np, false);
 }
+#endif
 
 /*
  * Neatly factor out coefficients in additive expressions in an equation side.

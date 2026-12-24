@@ -25,6 +25,10 @@ George Gesslein II, P.O. Box 224, Lansing, NY  14882-0224  USA.
 
 #include "includes.h"
 
+#if	LIBRARY
+#define	set_color(color)	{ ; }	/* no output, no color */
+#define	default_color(flag)	{ ; }
+#else
 #if	WIN32_CONSOLE_COLORS
 /* The WIN32_CONSOLE_COLORS code was contributed by Doug Snead for the MinGW C compiler. */
 #include <windows.h>
@@ -59,10 +63,12 @@ static int	carray[] = {
 	35,	/* magenta */
 	36,	/* cyan */
 };
+#endif
 
 #define	EQUATE_STRING	" = "	/* string displayed between the LHS and RHS of equations */
 #define MODULUS_STRING	" % "	/* string displayed for the modulus operator */
 
+#if	!LIBRARY
 static int flist_sub(token_type *p1, int n, int out_flag, char *string, int sbuffer_size, int pos, int *highp, int *lowp);
 static int flist_recurse(token_type *p1, int n, int out_flag, char *string, int sbuffer_size, int line, int pos, int cur_level, int *highp, int *lowp);
 
@@ -107,9 +113,7 @@ reset_attr(void)
 	} else {
 		fp = stdout;
 	}
-#if	!LIBRARY
 	fflush(NULL);	/* flush all output */
-#endif
 	if (color_flag && cur_color >= 0) {
 		if (html_flag) {
 			fprintf(fp, "</font>");
@@ -233,6 +237,7 @@ display_all_colors(void)
 	default_color(false);
 	return(j >= 0);
 }
+#endif
 
 /*
  * Trim the trailing zeros from a string, after the decimal point.
@@ -295,6 +300,7 @@ format_double (
 	}
 }
 
+#if	!LIBRARY
 /*
  * Display the expression or equation stored in equation space "n" in single-line format.
  *
@@ -355,6 +361,7 @@ list_sub (
 		return list1_sub(n, false);
 	}
 }
+#endif
 
 #if	!SILENT
 void
@@ -514,7 +521,7 @@ list_var (
 		my_strlcpy(var_str, "bad_variable", sizeof(var_str));
 	}
 /* Make valid C type variable if exporting or generating code: */
-	if (from_memory) {
+	if (from_memory && !exact_names) {
 		switch (lang_code) {
 		case 0:
 		case -4:
@@ -532,6 +539,7 @@ list_var (
 	return(strlen(var_str));
 }
 
+#if	!LIBRARY
 /*
  * Display an expression in single-line format.
  * Use color if color mode is set.
@@ -617,6 +625,7 @@ list_expression (
 	list_string(p1, n, cp, export_flag);
 	return cp;
 }
+#endif
 
 /*
  * Return the name of the function whose argument is in the parentheses
@@ -685,7 +694,12 @@ list_string (
 	return list_string_sub(p1, n, false, string, export_flag);
 }
 
-#define	APPEND(str)	{ if (string) { strcpy(&string[len], str); } if (outflag) { fprintf(gfp, "%s", str); } len += strlen(str); }
+#if	LIBRARY
+#define	OUTPUT(str)	{ ; }	/* the library writes nothing to any file */
+#else
+#define	OUTPUT(str)	fprintf(gfp, "%s", str)
+#endif
+#define	APPEND(str)	{ if (string) { strcpy(&string[len], str); } if (outflag) { OUTPUT(str); } len += strlen(str); }
 #define	APPEND2(str)	{ if (string) { if ((sbuffer_size - current_len) > 0) my_strlcpy(&string[current_len], str, sbuffer_size - current_len); } else { fprintf(gfp, "%s", str); } current_len += strlen(str); }
 
 int
@@ -809,6 +823,12 @@ list_string_sub (
 			break;
 		case VARIABLE:
 			list_var(p1[i].token.variable, 0 - export_flag);
+#if	LIBRARY
+			for (j = 0; p1[i].token.variable == V_E && var_names[j]; j++) {
+				if (strcmp(var_names[j], "e") == 0)
+					my_strlcpy(var_str, "exp(1)", sizeof(var_str));		/* "e" is a variable */
+			}
+#endif
 			APPEND(var_str);
 			break;
 		case OPERATOR:
@@ -863,6 +883,7 @@ list_string_sub (
 	return len;
 }
 
+#if	!LIBRARY
 /*
  * Return 1 (true) or -1 if expression is a valid integer expression for
  * list_code().
@@ -976,8 +997,24 @@ string_code_equation (
 	}
 	return cp;
 }
+#endif
 
 static char *code_span_string(token_type *p1, int n, enum language_list language, int int_flag);
+
+/*
+ * Allocate memory for a part of the code. The program leaves the part out if there is none (NULL).
+ */
+static char *
+code_alloc (size_t size)
+{
+	char	*cp = (char *) malloc(size);
+
+#if	LIBRARY
+	if (cp == NULL)
+		longjmp(jmp_save, 15);
+#endif
+	return cp;
+}
 
 #define	MAX_CODE_REPL	50	/* maximum number of nested operators that list_code() prints differently */
 
@@ -1085,7 +1122,7 @@ list_code (
 								u_string = code_span_string(&equation[i2+1], e2 - (i2 + 1), language, int_flag);
 								if (u_string) {
 									size = strlen(u_string) + 16;
-									composed = (char *) malloc(size);
+									composed = code_alloc(size);
 									if (composed) {
 										snprintf(composed, size, (*u_string == '(') ? "%sexp%s" : "%sexp(%s)",
 										    language == C ? "" : language == JAVA ? "Math." : "math.", u_string);
@@ -1113,7 +1150,7 @@ list_code (
 								u_string = code_span_string(&equation[i], i2 - i, language, int_flag);
 								if (u_string) {
 									size = 4 * strlen(u_string) + 8;
-									composed = (char *) malloc(size);
+									composed = code_alloc(size);
 									if (composed) {
 										if (equation[i2+1].token.constant == 3.0) {
 											snprintf(composed, size, "(%s*%s*%s)", u_string, u_string, u_string);
@@ -1143,7 +1180,7 @@ list_code (
 									u_string = code_span_string(&equation[i], i2 - i, language, int_flag);
 									if (u_string) {
 										size = strlen(u_string) + 64;
-										composed = (char *) malloc(size);
+										composed = code_alloc(size);
 										if (composed) {
 											if (language == C) {
 												snprintf(composed, size, "pow(cbrt(%s), %.0f.0)", u_string, d);
@@ -1174,7 +1211,7 @@ list_code (
 								u_string = code_span_string(&equation[i], i2 - 2 - i, language, int_flag);
 								if (u_string) {
 									size = strlen(u_string) + 64;
-									composed = (char *) malloc(size);
+									composed = code_alloc(size);
 									if (composed) {
 										if (d == 1.0) {
 											snprintf(composed, size, language == C ? "fabs(%s)" : "Math.abs(%s)", u_string);
@@ -1208,7 +1245,7 @@ list_code (
 								u_string = code_span_string(&equation[i], i2 - i, language, int_flag);
 								if (u_string) {
 									size = strlen(u_string) + 64;
-									composed = (char *) malloc(size);
+									composed = code_alloc(size);
 									if (composed) {
 										snprintf(composed, size, "(abs(%s)**(%.0f.0/3.0))", u_string, d);
 										APPEND(composed);
@@ -1241,7 +1278,7 @@ list_code (
 										break;
 									}
 									size = 2 * strlen(u_string) + 100;
-									composed = (char *) malloc(size);
+									composed = code_alloc(size);
 									if (composed) {
 										snprintf(composed, size, format, u_string, d, equation[i2+3].token.constant, u_string);
 										APPEND(composed);
@@ -1293,7 +1330,7 @@ list_code (
 								b_string = code_span_string(&equation[i2+1], e2 - (i2 + 1), language, int_flag);
 								if (a_string && b_string) {
 									size = 3 * (strlen(a_string) + strlen(b_string)) + 64;
-									composed = (char *) malloc(size);
+									composed = code_alloc(size);
 									if (composed) {
 										snprintf(composed, size, "(%s/%s < 0 ? Math.ceil(%s/%s) : Math.floor(%s/%s))",
 										    a_string, b_string, a_string, b_string, a_string, b_string);
@@ -1342,7 +1379,7 @@ list_code (
 							r_string = NULL;
 							if (a_string && b_string) {
 								size = strlen(a_string) + strlen(b_string) + 16;
-								r_string = (char *) malloc(size);
+								r_string = code_alloc(size);
 								if (r_string) {
 									if (!int_flag && language == C) {
 										snprintf(r_string, size, "fmod(%s, %s)", a_string, b_string);
@@ -1357,7 +1394,7 @@ list_code (
 								else
 									absfunc = "Math.abs";
 								size = 4 * strlen(r_string) + 2 * strlen(b_string) + 64;
-								composed = (char *) malloc(size);
+								composed = code_alloc(size);
 								if (composed) {
 									if (modulus_mode == 2) {
 										/* result always positive or zero */
@@ -1423,6 +1460,12 @@ list_code (
 			if (int_flag && (language == C || language == JAVA) && equation[i].token.variable == IMAGINARY) {
 				APPEND("1i");
 			} else {
+#if	LIBRARY
+				if (exact_names && equation[i].token.variable >= VAR_OFFSET) {	/* of any length */
+					APPEND(var_name(equation[i].token.variable));
+					break;
+				}
+#endif
 				list_var(equation[i].token.variable, language);
 				APPEND(var_str);
 			}
@@ -1496,7 +1539,7 @@ code_span_string (token_type *p1, int n, enum language_list language, int int_fl
 
 	n2 = n;
 	len = list_code(p1, &n2, false, NULL, language, int_flag);
-	s = (char *) malloc(len + 2);
+	s = code_alloc(len + 2);
 	if (s) {
 		n2 = n;
 		list_code(p1, &n2, false, s, language, int_flag);
@@ -1504,6 +1547,7 @@ code_span_string (token_type *p1, int n, enum language_list language, int int_fl
 	return s;
 }
 
+#if	!LIBRARY
 /* global variables for the flist functions below */
 static int	cur_line;	/* current line */
 static int	cur_pos;	/* current position in the current line on the screen */
@@ -2052,3 +2096,4 @@ check_again:
 		cur_pos += len;
 	return len;
 }
+#endif

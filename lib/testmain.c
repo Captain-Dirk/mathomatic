@@ -1,72 +1,53 @@
 /*
- * This file contains the test/example program
- * for the Mathomatic symbolic math library and API.
- * Copy or refer to this,
- * if you are going to use the Mathomatic code in your other projects.
+ * Test program for the Mathomatic symbolic math library.
+ *
+ * Reads relations like "Y = A*X^2 + B" from standard input, one per line,
+ * and solves each of them for all its variables.
  */
 
 #include <stdio.h>
-#include <stdlib.h>
+#include <string.h>
 #include "mathomatic.h"
 
 int
-main(int argc, char **argv)
+main(void)
 {
-	char		*cp;		/* character pointer */
-	char		*ocp;		/* output character pointer */
-	int		rv;		/* return value */
-	char		buf[10000];	/* input buffer */
-	char		*version;	/* version number of the library */
+	char			line[10000];
+	matho_error		error;
+	matho_relation		*relation;
+	const matho_expression	*root;
+	int			i;
 
-	printf("Mathomatic library test/example program.\n");
-	/* Initialize all global variables and arrays so that Mathomatic will work properly. */
-	if (!matho_init()) {	/* call this library function exactly once in your program */
-		fprintf(stderr, "Not enough memory.\n");
-		exit(1);
-	}
-	/* Mathomatic is ready for use. */
-	if (matho_process((char *) "version", &version)) {
-		printf("Mathomatic library version %s\n", version);
-	} else {
-		fprintf(stderr, "Error getting Symbolic Math Library version number.\n");
-		fprintf(stderr, "Mathomatic version command failed.\n");
-		exit(1);
-	}
-
-/* Uncomment the following if you would like "set save" to save the current session settings for every future session. */
-/*	load_rc(true, NULL);	*/
-
-	/* This is a standard input/output loop for testing. */
-	printf("Press the EOF character (Control-D) to exit.\n");
+	printf("Mathomatic library version %s\n", matho_version());
+	printf("Enter relations, or press the EOF character (Control-D) to exit.\n");
 	for (;;) {
-		printf("%d-> ", cur_equation + 1);
+		printf("-> ");
 		fflush(stdout);
-		if ((cp = fgets(buf, sizeof(buf), stdin)) == NULL)
+		if (fgets(line, sizeof(line), stdin) == NULL)
 			break;
-		/* Run the Mathomatic symbolic math engine. */
-		rv = matho_process(cp, &ocp);
-		if (warning_str) {
-			/* Optionally display any warnings (not required, but helpful). */
-			printf("Warning: %s\n", warning_str);
+		line[strcspn(line, "\r\n")] = '\0';
+		if (line[0] == '\0')
+			continue;
+		relation = matho_relation_new(line, NULL, &error);
+		if (relation == NULL) {
+			if (error.position >= 0)
+				printf("%*s^\n", error.position + 3, "");
+			printf("%s\n", error.message);
+			continue;
 		}
-		if (ocp) {
-			if (rv && result_en >= 0) {
-				/* Display the result equation number. */
-				printf("%d: ", result_en + 1);
-			}
-			/* Display the result. */
-			printf("Library result string:\n%s\n", ocp);
-			if (rv) {
-				free(ocp);
-			} else {
-				printf("Error return.\n");
+		for (i = 0; i < matho_variable_count(relation); i++) {
+			root = matho_solve(relation, i, &error);
+			if (root == NULL)
+				printf("%s: %s\n", matho_variable_name(relation, i), error.message);
+			for (; root; root = matho_next(root)) {
+				printf("%s = %s%s\n", matho_variable_name(relation, i), matho_text(root),
+				    matho_conditional(root) ? "\t(not for all values)" : "");
+				printf("\t%s\n", matho_code(root, MATHO_C, NULL, &error));
 			}
 		}
+		matho_relation_free(relation);
 	}
-#if	VALGRIND
-	free(version);
-	free_mem();	/* reclaim all memory to check for memory leaks with something like valgrind(1) */
-#endif
+	matho_cleanup();	/* not required, but helps to find memory leaks */
 	printf("\n");
-	exit(0);
+	return 0;
 }

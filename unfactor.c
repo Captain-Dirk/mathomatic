@@ -116,6 +116,7 @@ uf_repeat (token_type *equation, int *np)
 	patch_root_div(equation, np);
 }
 
+#if	!LIBRARY
 /*
  * Unfactor power only.
  * a^2 -> a*a
@@ -132,6 +133,7 @@ uf_repeat_always (token_type *equation, int *np)
 			break;
 	} while (sub_ufactor(equation, np, 8));
 }
+#endif
 
 /*
  * Totally unfactor equation side and simplify.
@@ -420,7 +422,19 @@ u_again:
 				default:
 					goto do_pplus;
 				}
-				cancel_signs(equation, b1, loc);
+				j = cancel_signs(equation, b1, loc);
+#if	LIBRARY
+/* (-1)^(2/5) would become 1, but matho_value() and the code are NaN for the wrong sign in (-1*x)^(2/5). */
+				if (j && equation[loc+1].kind == CONSTANT) {
+					d1 = equation[loc+1].token.constant;
+					if (e1 - loc == 4 && equation[loc+2].token.operatr == DIVIDE && equation[loc+3].kind == CONSTANT)
+						d1 /= equation[loc+3].token.constant;
+					else if (e1 - loc != 2)
+						d1 = 1.0;
+					if (f_to_fraction(d1, &d1, &d2) && fmod(d1, 2.0) == 0.0 && d2 > 3.0)
+						break;
+				}
+#endif
 				b2 = b1;
 				len = 0;
 u1_again:

@@ -24,6 +24,8 @@ George Gesslein II, P.O. Box 224, Lansing, NY  14882-0224  USA.
 
 #include "includes.h"
 
+#if	!LIBRARY	/* This comments out this whole file if compiling as the symbolic math library. */
+
 #define	OPT_MIN_SIZE	7	/* Minimum size (in tokens) of repeated expressions to find in optimize command. */
 
 enum spf_function {
@@ -219,16 +221,10 @@ version_cmd (
 	}
 	if (extra_characters(cp))	/* Make sure nothing else is on the command-line. */
 		return false;
-#if	LIBRARY
-	free_result_str();
-	result_str = strdup(VERSION);
-#endif
 	if (status_flag) {
 		rv = version_report();
 	} else {
-#if	!SILENT || !LIBRARY
 		fprintf(gfp, _("Mathomatic version %s\n"), VERSION);
-#endif
 	}
 
 	if (status_flag) {
@@ -238,11 +234,7 @@ version_cmd (
 
 		EP(_("\nFor all new stuff, visit the Mathomatic website: www.mathomatic.org"));
 	}
-#if	LIBRARY
-	return(rv && result_str != NULL);
-#else
 	return rv;
-#endif
 }
 
 /*
@@ -329,9 +321,6 @@ version_report(void)
 #endif
 #if	SILENT
 	fprintf(gfp, "SILENT ");
-#endif
-#if	LIBRARY
-	fprintf(gfp, "LIBRARY ");
 #endif
 #if	SECURE
 	fprintf(gfp, "SECURE ");
@@ -421,7 +410,7 @@ version_report(void)
 	} else {
 		fprintf(gfp, _("deactivated.\n"));
 	}
-#elif	!LIBRARY && !HANDHELD
+#elif	!HANDHELD
 #if	MINGW
 	SP(_("\nreadline is not compiled in, however some of its functionality"));
 	SP(_("already exists in the Windows console for any"));
@@ -540,10 +529,6 @@ solve_command (char *cp)
 		cp = skip_param(cp);
 	}
 	if (!get_range(&cp, &start, &stop)) {
-#if	LIBRARY
-		if (error_str == NULL)
-			error(_("No equations to solve."));
-#endif
 		warning(_("No equations to solve."));
 		return false;
 	}
@@ -594,7 +579,6 @@ solve_command (char *cp)
 		did_something = true;
 		if (verify_flag) {
 			pre_v = 0;
-#if	!LIBRARY
 			fprintf(gfp, _("Solving equation #%d for "), cur_equation + 1);
 			list_proc(&want, 1, false);
 			if (verify_flag == 2) {
@@ -607,7 +591,6 @@ solve_command (char *cp)
 			} else {
 				fprintf(gfp, "identity verification...\n");
 			}
-#endif
 			if (want.kind == VARIABLE && solved_equation(cur_equation)) {
 				pre_v = lhs[cur_equation][0].token.variable;
 			}
@@ -661,14 +644,12 @@ check_result:
 				contains_infinity = (exp_contains_infinity(lhs[i], n_lhs[i])
 				    || exp_contains_infinity(rhs[i], n_rhs[i]));
 				if (se_compare(lhs[i], n_lhs[i], rhs[i], n_rhs[i], &diff_sign) && (want.kind != VARIABLE || !diff_sign)) {
-#if	!LIBRARY
 					if (want.kind != VARIABLE) {
 						fprintf(gfp, _("This equation is an identity.\n"));
 					} else if (plural_flag)
 						fprintf(gfp, _("All solutions verified.\n"));
 					else
 						fprintf(gfp, _("Solution verified.\n"));
-#endif
 					if (contains_infinity) {
 						error(_("Solution might be incorrect because it contains infinity or NaN."));
 						if (verify_flag == 2) {
@@ -704,9 +685,7 @@ check_result:
 					}
 				}
 			} else {
-#if	!LIBRARY
 				printf(_("Solve failed for equation space #%d.\n"), cur_equation + 1);
-#endif
 				rv = 0;
 			}
 		} else {
@@ -726,11 +705,7 @@ check_result:
 			list_esdebug(1, i);
 		}
 	} else {
-#if	LIBRARY
-		error(_("No equations to solve."));
-#else
 		printf(_("No work done.\n"));
-#endif
 	}
 	n_lhs[i] = 0;
 	n_rhs[i] = 0;
@@ -2042,9 +2017,6 @@ echo_cmd (char *cp)
 int
 pause_cmd (char *cp)
 {
-#if	LIBRARY
-	return true;
-#else
 	char	*cp1;
 	char	buf[MAX_CMD_LEN];
 
@@ -2069,7 +2041,6 @@ pause_cmd (char *cp)
 		return false;
 	}
 	return true;
-#endif
 }
 
 /*
@@ -2235,7 +2206,6 @@ imaginary_cmd (char *cp)
 	return complex_func(cp, true);
 }
 
-#if	!LIBRARY
 /*
  * The tally command.
  */
@@ -2373,9 +2343,7 @@ tally_cmd (char *cp)
 	}
 	return true;
 }
-#endif
 
-#if	!LIBRARY
 /*
  * The calculate command.
  */
@@ -2591,7 +2559,6 @@ calc_again:
 	}
 	return true;
 }
-#endif
 
 /*
  * The clear command.
@@ -2904,15 +2871,7 @@ times_neg1:
 	}
 	list_proc(lhs[j], n_lhs[j], false);
 	fprintf(gfp, _(" in the second equation.\n"));
-#if	LIBRARY
-	if (diff_sign)
-		error(_("RHS appears negated."));
-	else
-		error(_("Different LHS variable name, otherwise the same."));
-	return false;
-#else
 	return 2;
-#endif
 }
 
 /*
@@ -2951,7 +2910,6 @@ divide_cmd (char *cp)
 	char		*cp_start;
 
 	cp_start = cp;
-	pull_number = -1;	/* Operands are last two entered expressions when using library. */
 	if (*cp && isvarchar(*cp)) {
 		cp = parse_var(&v, cp);
 		if (cp == NULL || (*cp && !isspace(*cp) && *cp != ',')) {
@@ -3348,31 +3306,13 @@ display_cmd (char *cp)
 					factor_int_equation(i);
 				}
 				blt(jmp_save, save_save, sizeof(jmp_save));
-#if	LIBRARY
-				free_result_str();
-				result_str = flist_equation_string(i);
-				if (result_str == NULL)
-					result_str = list_equation(i, false);
-				if (result_str)
-					result_en = i;
-				if (gfp != stdout) {
-					if (flist_equation(i) > 0) {
-						displayed++;
-					}
-				}
-#else
 				if (flist_equation(i) > 0) {
 					displayed++;
 				}
-#endif
 			}
 		}
 	} while (*cp);
-#if	LIBRARY
-	return(result_str != NULL);
-#else
 	return(displayed);
-#endif
 }
 
 /*
@@ -3443,17 +3383,6 @@ list_cmd (char *cp)
 		for (k = first; k <= last; k++) {
 			if (n_lhs[k] <= 0)
 				continue;
-#if	LIBRARY
-			free_result_str();
-			result_str = list_equation(k, export_flag);
-			if (result_str)
-				result_en = k;
-			else
-				return false;
-			if (gfp == stdout) {
-				continue;
-			}
-#endif
 			list1_sub(k, export_flag);
 		}
 	} while (*cp);
@@ -3544,18 +3473,6 @@ code_cmd (char *cp)
 					}
 				}
 			}
-#if	LIBRARY
-			free_result_str();
-			result_str = string_code_equation(k, language, int_flag);
-			if (result_str)
-				result_en = k;
-			else
-				return false;
-			if (gfp == stdout) {
-				displayed = true;
-				continue;
-			}
-#endif
 			if (list_code_equation(k, language, int_flag) > 0) {
 				displayed = true;
 			}
@@ -4134,9 +4051,7 @@ factor_cmd (char *cp)
 	int	count_down;
 	char	*cp1, *cp2;
 	double	d, ed;
-#if	!LIBRARY
 	char	buf[MAX_CMD_LEN];
-#endif
 
 	cp_start = cp;
 	if (strcmp_tospace(cp, "number") == 0) {
@@ -4151,9 +4066,6 @@ factor_cmd (char *cp)
 		}
 		valid_range = get_range(&cp, &first, &last);
 		if (!valid_range) {
-#if	LIBRARY	/* be consistent */
-			return false;
-#else		/* be helpful */
 			if (*cp == '-' || isdigit(*cp)) {
 				reset_error();
 				printf(_("Factoring integers on command-line instead:\n"));
@@ -4162,25 +4074,17 @@ factor_cmd (char *cp)
 				extra_characters(cp);
 				return false;
 			}
-#endif
 		}
 	}
 	if (!valid_range) {
-#if	LIBRARY
-		repeat_flag = false;
-#endif
 		do {
 			if (*cp == '\0') {
 retry:
-#if	LIBRARY
-				return false;
-#else
 				my_strlcpy(prompt_str, _("Enter integers to factor: "), sizeof(prompt_str));
 				cp = get_string(buf, sizeof(buf));
 				if (cp == NULL)
 					return false;
 				cp_start = cp;
-#endif
 			}
 			if (*cp == '\0')
 				return true;
@@ -4504,7 +4408,6 @@ fraction_cmd (char *cp)
 	return true;
 }
 
-#if	!LIBRARY
 /*
  * The quit command.
  */
@@ -4521,7 +4424,6 @@ quit_cmd (char *cp)
 	exit_program(ev);
 	return false;		/* to placate the C compiler */
 }
-#endif
 
 #if	!SECURE
 /*
@@ -4867,4 +4769,6 @@ save_cmd (char *cp)
 	}
 	return rv;
 }
+#endif
+
 #endif

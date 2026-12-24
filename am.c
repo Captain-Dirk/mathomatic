@@ -28,6 +28,7 @@ George Gesslein II, P.O. Box 224, Lansing, NY  14882-0224  USA.
 #include <termios.h>
 #endif
 
+#if	!LIBRARY
 /*
  * Display the main Mathomatic startup message.
  * fp is the output file stream pointer it goes to, and should be stdout or gfp,
@@ -62,6 +63,7 @@ display_startup_message (
 		    N_EQUATIONS, es_size);
 	}
 }
+#endif
 
 /*
  * Standard function to report an error to the user.
@@ -79,18 +81,20 @@ error (
 #endif
 }
 
+#if	!LIBRARY
 /*
  * Reset last call to error(), as if it didn't happen.
  */
 void
 reset_error(void)
 {
-#if	!SILENT && !LIBRARY
+#if	!SILENT
 	if (error_str)
 		printf(_("Forgetting previous error.\n"));
 #endif
 	error_str = NULL;
 }
+#endif
 
 /*
  * Standard function to report a warning only once to the user.
@@ -101,20 +105,14 @@ warning (
     const char *str		/* constant string to display */
 )
 {
-	int	already_warned = false;
-
-	if (warning_str) {
-		if (strcmp(str, warning_str) == 0)
-			already_warned = true;
-	}
-	warning_str = str;	/* save reference to str, must be a constant string, temporary strings don't work */
 #if	!SILENT && !LIBRARY
-	if (!already_warned && debug_level >= -1) {
+	if ((warning_str == NULL || strcmp(str, warning_str) != 0) && debug_level >= -1) {
 		set_color(1);		/* set color to yellow */
 		printf("Warning: %s\n", str);
 		default_color(false);	/* restore to default color */
 	}
 #endif
+	warning_str = str;	/* save reference to str, must be a constant string, temporary strings don't work */
 }
 
 /*
@@ -177,6 +175,7 @@ check_err(void)
 	}
 }
 
+#if	!LIBRARY
 /*
  * Get the current screen (window) width and height from the operating system.
  *
@@ -241,6 +240,7 @@ malloc_vscreen(void)
 	}
 	return true;
 }
+#endif
 
 /*
  * Allocate the needed global expression storage arrays.
@@ -274,14 +274,13 @@ init_mem(void)
 #if	LIBRARY || VALGRIND
 /*
  * Free the global expression storage arrays and other known memory buffers.
- * After calling this, memory usage is reset and Mathomatic becomes unusable,
- * so do not call unless finished with using the Mathomatic code.
+ * After calling this, Mathomatic is unusable until init_mem() is called again.
  *
  * This routine is usually not needed, because when a program exits,
  * all the memory it allocated is released by the operating system.
  * Inclusion of this routine was requested by Tam Hanna for use with Symbian OS.
  */
-EXPORT void
+void
 free_mem(void)
 {
 	int	i;
@@ -373,6 +372,7 @@ init_gvars(void)
 	one_token.token.constant = 1.0;
 }
 
+#if	!LIBRARY
 /*
  * Clean up when processing is unexpectedly interrupted or terminated.
  */
@@ -423,6 +423,7 @@ set_sign_array(void)
 		}
 	}
 }
+#endif
 
 /*
  * Return next unused sign variable in "*vp".
@@ -502,6 +503,7 @@ alloc_espace (
 	return true;
 }
 
+#if	!LIBRARY
 /*
  * Allocate all equation spaces up to and including an equation space number,
  * making sure the specified equation number is valid and usable.
@@ -527,6 +529,7 @@ alloc_to_espace (
 		n_equations++;
 	}
 }
+#endif
 
 /*
  * Allocate or reuse an empty equation space.
@@ -660,6 +663,7 @@ found_var (
 	return count;
 }
 
+#if	!LIBRARY
 /*
  * Return true if variable "v" exists in equation space "i".
  */
@@ -785,6 +789,7 @@ subst_var_with_exp (
 	}
 	return substituted;
 }
+#endif
 
 /*
  * Return the base (minimum) parentheses level encountered in a Mathomatic "expression".
@@ -821,6 +826,7 @@ min_level (
 	return min1;
 }
 
+#if	!LIBRARY
 /*
  * Get default equation number from a command parameter string.
  * The equation number must be the only parameter.
@@ -861,14 +867,6 @@ get_expr (
 	char	buf[DEFAULT_N_TOKENS];
 	char	*cp;
 
-#if	LIBRARY
-	snprintf(buf, sizeof(buf), "#%+d", pull_number);
-	pull_number++;
-	cp = parse_expr(equation, np, buf, true);
-	if (extra_characters(cp))
-		return false;
-	return(cp && *np > 0);
-#else
 	for (;;) {
 		if ((cp = get_string(buf, sizeof(buf))) == NULL) {
 			return false;
@@ -879,7 +877,6 @@ get_expr (
 		}
 	}
 	return(*np > 0);
-#endif
 }
 
 /*
@@ -969,10 +966,6 @@ get_string (
     int n		/* maximum size of "string" in bytes */
 )
 {
-#if	LIBRARY
-	error(_("Library usage error. Input requested, possibly due to missing command-line argument."));
-	return NULL;
-#else
 	int	i;
 #if	READLINE || EDITLINE
 	char	*cp;
@@ -1037,7 +1030,6 @@ get_string (
 	set_error_level(string);
 	abort_flag = false;
 	return string;
-#endif
 }
 
 /*
@@ -1072,9 +1064,7 @@ get_yes_no(void)
 }
 
 /*
- * Display the result of a command,
- * or store the pointer to the text of the listed expression
- * into result_str if compiled for the library.
+ * Display the result of a command.
  *
  * Return true if successful.
  */
@@ -1086,44 +1076,9 @@ return_result (
 	if (empty_equation_space(en)) {
 		return false;
 	}
-#if	LIBRARY
-	make_fractions_and_group(en);
-	if (factor_int_flag) {
-		factor_int_equation(en);
-	}
-	free_result_str();
-#if	1	/* Set this to 1 to allow display2d to decide library output mode. */
-	if (display2d) {
-		result_str = flist_equation_string(en);
-		if (result_str == NULL)
-			result_str = list_equation(en, false);
-	} else {
-		result_str = list_equation(en, false);
-	}
-#else	/* For feeding command output to the next command's input only. */
-	result_str = list_equation(en, false);
-#endif
-	result_en = en;
-	if (gfp == stdout) {
-		return(result_str != NULL);
-	}
-#endif
 	return(list_sub(en) != 0);
 }
-
-/*
- * Free any malloc()ed result_str, so there won't be a memory leak
- * in the symbolic math library.
- */
-void
-free_result_str(void)
-{
-	if (result_str) {
-		free(result_str);
-		result_str = NULL;
-	}
-	result_en = -1;
-}
+#endif
 
 /*
  * Return true if the first word in the passed string is "all".
@@ -1134,6 +1089,7 @@ is_all (char *cp)
 	return(strcmp_tospace(cp, "all") == 0);
 }
 
+#if	!LIBRARY
 /*
  * Process an equation number range given in text string "*cpp".
  * Skip past all spaces and update "*cpp" to point to the next argument if successful.
@@ -1242,9 +1198,7 @@ extra_characters (
 	if (cp) {
 		cp = skip_comma_space(cp);
 		if (*cp) {
-#if	!LIBRARY
 			printf(_("\nError: \"%s\" not required on input line.\n"), cp);
-#endif
 			error(_("Extra characters or unrecognized argument."));
 			return true;
 		}
@@ -1314,6 +1268,7 @@ decstrtol (char *cp, char **cpp)
 	}
 	return l;
 }
+#endif
 
 /*
  * Return true if passed character is a Mathomatic command parameter delimiter.
@@ -1324,6 +1279,7 @@ isdelimiter (int ch)
 	return(isspace(ch) || ch == ',' || ch == '=');
 }
 
+#if	!LIBRARY
 /*
  * Skip over the current parameter in a Mathomatic command line string.
  * Parameters are usually separated with spaces or a comma or equals sign.
@@ -1344,6 +1300,7 @@ skip_param (char *cp)
 	}
 	return(cp);
 }
+#endif
 
 /*
  * Compare strings up to the end or the first space or parameter delimiter,
@@ -1424,6 +1381,7 @@ var_count (
 	return count;
 }
 
+#if	!LIBRARY
 /*
  * Set "*vp" if single variable expression.
  *
@@ -1459,6 +1417,7 @@ no_vars (
 	}
 	return(!found);
 }
+#endif
 
 /*
  * Return true if expression contains infinity or NaN (Not a Number).
@@ -1560,7 +1519,7 @@ check_divide_by_zero (double denominator)
 	return false;
 }
 
-#ifdef	_WIN32
+#if	_WIN32 && !LIBRARY
 /*
  * dirname(3) function for Microsoft Windows.
  * dirname(3) strips the non-directory suffix from a filename.
@@ -1584,7 +1543,7 @@ dirname_win (
 }
 #endif
 
-#if	!SECURE
+#if	!SECURE && !LIBRARY
 /*
  * Load set options from startup file "~/.mathomaticrc".
  *

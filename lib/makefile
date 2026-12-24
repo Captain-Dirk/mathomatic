@@ -27,16 +27,13 @@ MATHOMATIC_OBJECTS += globals.o am.o solve.o help.o parse.o cmds.o simplify.o \
 		  factor.o super.o unfactor.o poly.o diff.o integrate.o \
 		  complex.o complex_lib.o list.o gcd.o factor_int.o
 
-# man pages to automatically make and install:
-MAN3		= matho_init.3 matho_clear.3 matho_parse.3 matho_process.3 \
-		  matho_outfile.3 matho_current_eqn.3 matho_result_eqn.3 matho_warning.3 \
-		  matho_version.3
+MAN3		= mathomatic.3 # man page to install
 
-.PHONY: all install uninstall clean distclean maintainer-clean flush lib manpages
+.PHONY: all install uninstall clean distclean maintainer-clean flush lib
 
 all: lib $(AOUT)
 
-lib: $(LIB) $(MAN3)
+lib: $(LIB)
 
 $(LIB): lib.o $(MATHOMATIC_OBJECTS)
 	$(AR) cr $(LIB) $+
@@ -59,11 +56,6 @@ example: example.o $(LIB)
 	$(CC) $(CFLAGS) $(LDFLAGS) $+ $(LDLIBS) -o example
 	@echo
 	@echo ./example created.
-
-# Generate the library man pages, if not already made.
-# Requires the very latest version of txt2man.
-manpages $(MAN3): lib.c
-	src2man -r "Mathomatic" -v "Symbolic Math Library" $+
 
 install:
 	$(INSTALL) -d $(DESTDIR)$(libdir)
@@ -91,4 +83,3 @@ distclean flush: clean
 	rm -f *.exe
 
 maintainer-clean: distclean
-	rm -f $(MAN3)

@@ -32,7 +32,7 @@ str_tolower (char *cp)
 {
 	if (cp) {
 		for (; *cp; cp++) {
-			if (isascii(*cp) && isupper(*cp))
+			if (*cp >= 'A' && *cp <= 'Z')
 				*cp = tolower(*cp);
 		}
 	}
@@ -60,8 +60,100 @@ put_up_arrow (
 		printf("^ ");
 	}
 #endif
+#if	LIBRARY
+	error_position = input_column + cnt;
+#endif
 	error(cp);
 }
+
+#if	LIBRARY && !_WIN32
+/*
+ * Compare up to "n" characters of two strings, ignoring case.
+ * Replaces the POSIX function strncasecmp(3), because the library needs only ISO C.
+ */
+int
+strn_case_compare (const char *cp1, const char *cp2, size_t n)
+{
+	int	c1, c2;
+
+	for (; n > 0; n--) {
+		c1 = tolower((unsigned char) *cp1++);
+		c2 = tolower((unsigned char) *cp2++);
+		if (c1 != c2)
+			return c1 - c2;
+		if (c1 == '\0')
+			break;
+	}
+	return 0;
+}
+
+int
+str_case_compare (const char *cp1, const char *cp2)
+{
+	return strn_case_compare(cp1, cp2, strlen(cp1) + 1);
+}
+#endif
+
+#if	LIBRARY
+/*
+ * Parse a variable name in the input of the library.
+ *
+ * Unlike parse_var(), any name in var_names[] is a normal variable, even "e", "sign" or "all".
+ * Other names are an error if fixed_variables is set, otherwise they are added to var_names[].
+ *
+ * Return the new string position, or NULL if error.
+ */
+static char *
+parse_name (long *vp, char *cp)
+{
+	char	*cp1;
+	int	i, len;
+
+	for (cp1 = cp; isvarchar((unsigned char) *cp1) || isdigit((unsigned char) *cp1); cp1++)
+		;
+	len = cp1 - cp;
+	if (*cp1 == '(') {
+		error((len == 3 && strncasecmp(cp, "log", 3) == 0) ? _("Use ln() for the natural logarithm.") : _("Unknown function."));
+		return NULL;
+	}
+	for (i = 0; var_names[i]; i++) {
+		if (strncmp(var_names[i], cp, len) == 0 && var_names[i][len] == '\0') {
+			*vp = i + VAR_OFFSET;
+			return cp1;
+		}
+	}
+	if (len == 1 && *cp == 'e') {
+		*vp = V_E;
+		return cp1;
+	}
+	if (len == 2 && strncmp(cp, "pi", 2) == 0) {
+		*vp = V_PI;
+		return cp1;
+	}
+	if (fixed_variables) {
+		error(_("Unknown variable."));
+		return NULL;
+	}
+	if (len > MAX_VAR_LEN) {
+		error(_("Variable name too long."));
+		return NULL;
+	}
+	if (i >= (MAX_VAR_NAMES - 1)) {
+		error(_("Maximum number of variable names reached."));
+		return NULL;
+	}
+	var_names[i] = (char *) malloc(len + 1);
+	if (var_names[i] == NULL) {
+		error(_("Out of memory (can't malloc(3) variable name)."));
+		return NULL;
+	}
+	blt(var_names[i], cp, len);
+	var_names[i][len] = '\0';
+	var_names[i+1] = NULL;
+	*vp = i + VAR_OFFSET;
+	return cp1;
+}
+#endif
 
 /* Functions that can be used in input: */
 enum function_list {
@@ -85,16 +177,30 @@ static const struct {
 
 /*
  * Return the function if the string starts with a function name directly followed by "(", otherwise 0.
+ * The library allows spaces before the "(", unless there is a variable with this name.
  */
 static int
 parse_function (const char *cp, int *lenp)
 {
 	int	i, len;
+#if	LIBRARY
+	int	j;
+#endif
 
 	for (i = 0; i < ARR_CNT(functions); i++) {
 		len = strlen(functions[i].name);
 		if (strncasecmp(cp, functions[i].name, len) != 0)
 			continue;
+#if	LIBRARY
+		if (cp[len] == ' ' || cp[len] == '\t') {
+			for (j = 0; var_names[j]; j++) {
+				if (strncmp(var_names[j], cp, len) == 0 && var_names[j][len] == '\0')
+					return 0;
+			}
+			while (cp[len] == ' ' || cp[len] == '\t')
+				len++;
+		}
+#endif
 		if (cp[len] == '(') {
 			*lenp = len;
 			return functions[i].function;
@@ -147,6 +253,7 @@ paren_increment (int ch)
 	return 0;
 }
 
+#if	!LIBRARY
 /*
  * Return true if character (ch) is the beginning of a Mathomatic operator.
  */
@@ -167,6 +274,7 @@ is_mathomatic_operator (int ch)
 	}
 	return false;
 }
+#endif
 
 /*
  * Parenthesize an operator.
@@ -298,7 +406,9 @@ parse_section (
 {
 	int		i, len;
 	int		n = 0;			/* position in equation[] */
+#if	!LIBRARY
 	int		old_n;
+#endif
 	int		cur_level = 1;		/* current level of parentheses */
 	int		operand = false;	/* flip-flop between operand and operator */
 	char		*cp_start, *cp1;
@@ -484,7 +594,7 @@ parse_power:
 			break;
 		case '%':
 			if (operand) {
-#if	1
+#if	!LIBRARY
 /* Allow Maxima's %e, %i, and %pi by ignoring % in the wrong place. */
 				if (isalpha(cp[1])) {
 					operand = false;
@@ -506,6 +616,7 @@ parse_power:
 				equation[n].token.operatr = ((*cp == '+') ? PLUS : MINUS);
 				n++;
 			}
+#if	!LIBRARY
 			if (strncmp(cp, "+/-", 3) == 0) {
 				equation[n].level = cur_level;
 				equation[n].kind = VARIABLE;
@@ -519,6 +630,7 @@ parse_power:
 				operand = false;
 				break;
 			}
+#endif
 			if (!operand) {
 				break;
 			}
@@ -577,6 +689,7 @@ parse_power:
 			n++;
 			cp--;
 			break;
+#if	!LIBRARY
 		case '#':
 			if (!operand) {
 				goto syntax_error;
@@ -620,6 +733,7 @@ parse_power:
 				equation[old_n].level += cur_level;
 			}
 			break;
+#endif
 		default:
 			if (!isvarchar(*cp)) {
 				put_up_arrow(cp - cp_start, _("Unrecognized character."));
@@ -656,6 +770,14 @@ parse_power:
 				break;
 			}
 			cp1 = cp;
+#if	LIBRARY
+			equation[n].kind = VARIABLE;
+			cp = parse_name(&equation[n].token.variable, cp);
+			if (cp == NULL) {
+				put_up_arrow(cp1 - cp_start, (char *) error_str);
+				return(NULL);
+			}
+#else
 			if (strncasecmp(cp, "inf", strlen("inf")) == 0
 			    && !isvarchar(cp[strlen("inf")])) {
 				equation[n].kind = CONSTANT;
@@ -673,6 +795,7 @@ parse_power:
 					return(NULL);
 				}
 			}
+#endif
 			if (*cp == '(') {
 /* Other named functions are not implemented, except when using m4. */
 #if	LIBRARY
@@ -711,6 +834,7 @@ syntax_error:
 	return(NULL);
 }
 
+#if	!LIBRARY
 /*
  * Parse an equation string into equation space "n".
  * The result will not necessarily be an equation,
@@ -735,6 +859,7 @@ parse_equation (
 	n_rhs[n] = 0;
 	return NULL;
 }
+#endif
 
 /*
  * Parse an expression (not an equation) string, with equation space pull
@@ -918,6 +1043,7 @@ parse_var (long *vp, char *cp)
 	return cp1;
 }
 
+#if	!LIBRARY
 /*
  * Remove trailing spaces from a string.
  */
@@ -977,6 +1103,7 @@ set_error_level (
 	}
 	return cut;
 }
+#endif
 
 /*
  * Same as strtod(3), but the decimal point is always '.',
