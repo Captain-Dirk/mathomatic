@@ -125,6 +125,48 @@ my_round (
 	return d1;
 }
 
+static int exact_fraction(double d, double *numeratorp, double *denominatorp);
+
+/*
+ * Find the fraction with the smallest denominator that is within rounding errors of "d", a convergent of its
+ * continued fraction, so that 1/3 is read back from 0.33333333333334 after a few operations.
+ * The larger "d" is, the smaller the denominator has to be, so that a number that is no fraction
+ * is taken for one only with a chance of about 1e-7.
+ *
+ * Return true with the fraction, otherwise false.
+ */
+static int
+near_fraction (double d, double *numeratorp, double *denominatorp)
+{
+	const double	tolerance = 1.0e-12;
+	double		x = fabs(d), r = x, a, p, q, p0 = 0.0, q0 = 1.0, p1 = 1.0, q1 = 0.0, max_q;
+	int		i;
+
+	if (x == 0.0 || !isfinite(x))
+		return false;
+	max_q = min(1000.0, sqrt(1.0e-7 / (tolerance * x)));
+	for (i = 0; i < 64; i++) {
+		a = floor(r);
+		p = a * p1 + p0;
+		q = a * q1 + q0;
+		if (q > max_q || p >= MAX_K_INTEGER)
+			return false;
+		if (fabs(p / q - x) <= tolerance * x) {
+			*numeratorp = (d < 0.0) ? -p : p;
+			*denominatorp = q;
+			return true;
+		}
+		if (r == a)
+			return false;
+		r = 1.0 / (r - a);
+		p0 = p1;
+		q0 = q1;
+		p1 = p;
+		q1 = q;
+	}
+	return false;
+}
+
 /*
  * Convert the passed double d to an equivalent fully reduced fraction.
  * This done by the following simple algorithm:
@@ -138,9 +180,20 @@ my_round (
  * Otherwise returns false with numerator = d and denominator = 1.0
  *
  * True return indicates d is rational and finite, otherwise d is probably irrational.
+ * If that fails, near_fraction() is tried.
  */
 int
 f_to_fraction (
+    double d,			/* floating point number to convert */
+    double *numeratorp,		/* returned numerator */
+    double *denominatorp	/* returned denominator */
+)
+{
+	return exact_fraction(d, numeratorp, denominatorp) || near_fraction(d, numeratorp, denominatorp);
+}
+
+static int
+exact_fraction (
     double d,			/* floating point number to convert */
     double *numeratorp,		/* returned numerator */
     double *denominatorp	/* returned denominator */

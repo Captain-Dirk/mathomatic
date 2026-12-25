@@ -54,6 +54,8 @@ check "sign of u*(-u)^.5" 'y = -1*((b - a)^(1/2))' \
 check "root of a power of a negated product" 'y = x^(9/2)' \
 	"`line 'y = (-((-x)^3))^1.5' 'simplify'`"
 
+check "rounding errors of a fraction" '((a - 9)/(3*(a + (3*(x + 1)))))' \
+	"`line 'y = ((2*x+4)*(3*a+2))+x+((2*a+2+5*x)/(a+3*x+3))' 'simplify'`"
 check "x = 0 comes from squaring and is no solution" 'Solve failed' \
 	"`line 'x-(x^2+1)^(1/2) = (4*x^2+1)^(1/2)' 'solve x'`"
 check "two-line fractions in a sum that is too wide for the screen" ' + (x*((7*b) + (5*ln(1 + a))))' \

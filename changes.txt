@@ -590,6 +590,10 @@ CHANGES MADE TO MATHOMATIC 17.0.1 TO BRING IT UP TO VERSION 18.0.0:
            are converted to powers of e and logarithms, except asinh(x).
            rmath still converts all of them to complex exponentials.
 
+           Numbers that differ from a fraction with a small denominator only
+           by rounding errors are shown as that fraction, like 1/3 instead
+           of 0.33333333333334.
+
            Symbolic Math Library:
            New interface, see "lib/mathomatic.h" and "lib/mathomatic.3".
            Programs have to be adapted: there are relations, variables, and
