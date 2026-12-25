@@ -2081,9 +2081,6 @@ calc (
     double k2		/* Operand 2; ignored for unary operators. */
 )
 {
-#if	_REENTRANT
-	int	sign = 1;
-#endif
 	int	op1;
 	double	d, d1, d2;
 
@@ -2217,8 +2214,12 @@ calc (
 		d = exp(lgamma(*k1p + 1.0)) * signgam;
 #else	/* use re-entrant version: */
 #warning "Using lgamma_r(3); Not a problem, but tgamma(3) is more direct, if available."
-		d = exp(lgamma_r(*k1p + 1.0, &sign));
-		d *= sign;
+		{
+			int	sign = 1;
+
+			d = exp(lgamma_r(*k1p + 1.0, &sign));
+			d *= sign;
+		}
 #endif
 /* Just compile with -DUSE_TGAMMA, if tgamma(3) is available and not being used. */
 		if (errno) {	/* don't evaluate if overflow */

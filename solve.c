@@ -850,7 +850,10 @@ fin1:
 static int
 increase (double d, long v)
 {
-	int		i, flag, foundp, found2;
+	int		flag, foundp, found2;
+#if	LIBRARY
+	int		i;
+#endif
 	int		len1, len2;
 	int		op;
 	token_type	*b1, *p1, *p2;
@@ -1939,16 +1942,21 @@ static int
 solve_product (long v, token_type *leftp, int *leftnp, token_type *rightp, int *rightnp, short_type *angle)
 {
 	part_type	factors[MAX_PARTS];
-	int		i, n, rv, old_n = n_other_solutions;
+	int		i, n, old_n = n_other_solutions;
+#if	LIBRARY
+	int		rv;
+#endif
 
 	n = zero_factors(leftp, *leftnp, angle ? V_SINE : v, factors);
 	if (n < 2)
 		return false;
 	for (i = 0; i < n; i++) {
-		rv = add_solution(v, &leftp[factors[i].start], factors[i].end - factors[i].start, angle);
 #if	LIBRARY
+		rv = add_solution(v, &leftp[factors[i].start], factors[i].end - factors[i].start, angle);
 		if (rv == 0 || rv == -1)
 			return false;
+#else
+		add_solution(v, &leftp[factors[i].start], factors[i].end - factors[i].start, angle);
 #endif
 	}
 	if (n_other_solutions <= old_n)
@@ -2017,7 +2025,10 @@ solve_factors (long v, token_type *leftp, int *leftnp, token_type *rightp, int *
 {
 	token_type	root[3];
 	int		ens[MAX_FACTORS];
-	int		i, n, l, en, rv, failed = false, old_n = n_other_solutions;
+	int		i, n, l, en, failed = false, old_n = n_other_solutions;
+#if	LIBRARY
+	int		rv;
+#endif
 
 	en = next_espace();
 	n_lhs[en] = n_rhs[en] = 0;
@@ -2043,9 +2054,11 @@ solve_factors (long v, token_type *leftp, int *leftnp, token_type *rightp, int *
 	debug_string(1, _("Solving each factor of the polynomial."));
 	for (i = 0; i < n; i++) {
 		if (!failed) {
-			rv = add_solution(v, lhs[ens[i]], n_lhs[ens[i]], NULL);
 #if	LIBRARY
+			rv = add_solution(v, lhs[ens[i]], n_lhs[ens[i]], NULL);
 			failed = (rv == 0 || rv == -1);	/* all roots or none */
+#else
+			add_solution(v, lhs[ens[i]], n_lhs[ens[i]], NULL);
 #endif
 		}
 		n_lhs[ens[i]] = n_rhs[ens[i]] = 0;
