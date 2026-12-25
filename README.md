@@ -3,11 +3,13 @@
 **A small, portable computer algebra system in plain C — and the rare one
 that hands you its solutions as compilable C code.**
 
-> **This is version 18.2.0. The call interface of its library is totally
-> incompatible with version 17 and everything before it.** No function of the
-> old interface is left: programs written for `matho_process()` neither compile
-> nor run with it and [have to be rewritten](#coming-from-version-17). Version 17
-> stays available in the branch
+> **The latest version is 18.2.0** — see [what changed](CHANGELOG.md).
+>
+> **The call interface of the library of version 18 is totally incompatible
+> with version 17 and everything before it.** No function of the old interface
+> is left: programs written for `matho_process()` neither compile nor run with
+> it and [have to be rewritten](#coming-from-version-17). Version 17 stays
+> available in the branch
 > [`17`](https://github.com/Captain-Dirk/mathomatic/tree/17) and gets bug
 > fixes there.
 
@@ -19,11 +21,37 @@ recommends forking — this repository is such a fork, and it aims beyond
 conservation at a new version. The symbolic math engine remains his work;
 on top of it this fork modernizes the sources (ANSI C prototypes, C++ and
 MSVC/MinGW compatibility, a shared-library build), replaces the library API
-by one made for embedding a solver into other programs, adds `ln`, `exp` and the normal distribution,
+by one made for embedding a solver into other programs, adds functions
+(`ln`, `exp`, the trigonometric and hyperbolic ones, the normal distribution),
+solves many more kinds of equations,
 and improves the code generator so that the emitted C
 compiles as-is and matches the engine's semantics exactly (modulus modes,
 `sqrt`/`cbrt` and real roots of negative numbers, absolute values,
 factorials, expanded small powers).
+
+## Versions
+
+| Version | Where | What it is |
+|---|---|---|
+| **18.2.0** | tag `18.2.0`, branch `master` | the latest version |
+| 17.0.1 | tag `17.0.1`, branch [`17`](https://github.com/Captain-Dirk/mathomatic/tree/17) | the old library interface, bug fixes only |
+| 16.0.5 | tag `mathomatic-16.0.5` | the last release of George Gesslein II, 2012 |
+
+What is new in version 18, in short:
+
+- **A library made for embedding**: relations and expressions instead of
+  commands, every real root returned separately and checked numerically,
+  no input or output, and a limit for the effort of each call.
+- **Functions**: `ln`, `exp`, `sin`, `cos`, `tan` and their inverses, the
+  hyperbolic functions, and the normal distribution.
+- **Solving**: the variable may be in several exponentials, logarithms, or
+  sines and cosines. Polynomials with numbers as coefficients are factored
+  completely, and cubics have a formula.
+- **Simplifying**: an exact check recognizes expressions that are 0, also
+  with several roots.
+
+All of it is in the [change log](CHANGELOG.md), and in full detail in
+[changes.txt](changes.txt).
 
 ## Why Mathomatic
 
@@ -103,9 +131,14 @@ Type `help examples` at the prompt, or read the
   `unfactor` (expand), `fraction` (combine over a common denominator),
   full symbolic complex-number arithmetic (`i` is built in).
 - **Equation solving** — `solve` isolates any variable that can be reached
-  by transposition, and applies the quadratic formula to quadratic and
-  biquadratic (any-degree `x^2n/x^n`) polynomial equations. `solve verify`
-  checks every returned root by substitution.
+  by transposition, also in an exponent, a logarithm, or a trigonometric
+  function, and applies the quadratic formula to quadratic and
+  biquadratic (any-degree `x^2n/x^n`) polynomial equations. Other polynomials
+  with numbers as coefficients are factored completely, and each factor up to
+  a cubic is solved in closed form. Equations with the variable in several
+  exponentials, logarithms, or sines and cosines are reduced to these cases.
+  `solve verify` checks every returned root by substitution; the library
+  checks each root numerically and returns all of them.
 - **Calculus** — `derivative` of any expression; `integrate` and `laplace`
   (and inverse) for polynomials; `taylor` series expansion; `nintegrate`
   for numerical definite integrals (Simpson's rule).
@@ -123,17 +156,24 @@ Mathomatic is deliberately small. Know what it does *not* do:
 
 - **Floating-point, not exact, arithmetic.** All numeric coefficients are
   IEEE doubles with epsilon-based rounding — not arbitrary-precision
-  rationals. Results can carry round-off; it is not a bignum CAS.
+  rationals. Results can carry round-off; it is not a bignum CAS. Only
+  factoring polynomials and checking for 0 use exact integers, of 64 bits,
+  and give up if a number gets larger.
 - **Few transcendental functions.** There are `ln`, `exp`, `sin`, `cos`, `tan`,
   their inverses `asin`, `acos`, `atan`, and the normal distribution `normcdf`
-  with its inverse `norminv`. The hyperbolic functions, `normpdf`, `erf` and
-  `erfc` are converted to these. Trigonometry is basic: angles are in radians, a
+  with its inverse `norminv`, and `asinh`. The other hyperbolic functions,
+  `normpdf`, `erf` and `erfc` are converted to these. Trigonometry is basic: angles are in radians, a
   solution is only given within one period, and few identities are used to
   simplify. Arguments are taken as real numbers. The interactive `rmath`
   wrapper still converts trig functions to complex exponentials with m4 macros (`m4/`).
-- **Solving is transposition + quadratic formula**, also for a power or a function of the
-  variable, like `e^x` or `sin(x)`. No cubic/quartic
-  radical formulas and no polynomial root radicals beyond biquadratic.
+- **Solving is for one relation and one variable**, in closed form: by
+  transposition, the quadratic and the cubic formula, and by factoring
+  polynomials with numbers as coefficients. Not solved are polynomials of
+  degree 4 and more that have no such factors, cubics where it depends on
+  other variables how many real roots there are, and equations like
+  `x*e^x = 1`. For these the library gives the residual and its derivative,
+  for Newton's method. The interactive program shows only one solution of an
+  equation that was split into factors, with a warning.
   There is no one-shot simultaneous-equation solver; systems are reduced
   step by step with the `eliminate` command (solve-and-substitute).
 - **Polynomial-only symbolic integration** (`integrate`, `laplace`).
@@ -149,15 +189,15 @@ Mathomatic is deliberately small. Know what it does *not* do:
 | Language / embedding | C, links anywhere | C++ | C++ (C API) | Python | Lisp (subprocess) |
 | License | LGPL | GPL | MIT | BSD | GPL |
 | Arithmetic | double + epsilon | exact (CLN) | exact (GMP) | exact | exact |
-| Solve for a variable | transposition + quadratic | linear systems only | limited | extensive | extensive |
+| Solve for a variable | one relation, real roots, each checked | linear systems only | limited | extensive | extensive |
 | Emit compilable C | yes (`code c`) | yes (csrc printing) | yes (ccode) | yes (`ccode`/codegen) | via `fortran` etc. |
 | Footprint / deps | tiny, none | moderate + CLN | moderate + GMP | large Python stack | large |
 
 Pick Mathomatic when you want the *smallest* embeddable engine that can
 take `"solve this for x"` at runtime and give back one line of C — and your
-math is algebraic, single-equation, and fine in double precision. Pick one
-of the others when you need exact arithmetic, more than basic trigonometry, or
-heavier symbolic machinery.
+math is a single relation between real numbers, and fine in double precision.
+Pick one of the others when you need exact arithmetic, systems of equations,
+more than basic trigonometry, or heavier symbolic machinery.
 
 ## The symbolic math library
 
@@ -248,6 +288,8 @@ localization, ...).
 
 ## Documentation
 
+- [`CHANGELOG.md`](CHANGELOG.md) — what changed in each version of this fork;
+  [`changes.txt`](changes.txt) has every change
 - [`doc/manual.html`](doc/manual.html) — user manual
 - [`doc/am.html`](doc/am.html) — complete command reference
 - [`doc/quickrefcard.html`](doc/quickrefcard.html) — printable quick reference
