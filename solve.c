@@ -1299,6 +1299,95 @@ take_logarithms (long v, token_type *leftp, int *leftnp, token_type *rightp, int
 }
 
 /*
+ * Return true if 0 < x^d is the same as 0 < x, which is not so for even powers like x^2 and x^(2/3).
+ */
+static int
+keeps_sign (double d)
+{
+	double	numerator, denominator;
+
+	return !f_to_fraction(d, &numerator, &denominator) || fmod(numerator, 2.0) != 0.0;
+}
+
+/*
+ * Split the logarithms with variable "v", so that the relation stays real for the same values:
+ * a constant factor off, like ln(-2*a) into ln(2)+ln(-1*a), ln(1/a) into -ln(a), and ln(a^k) into k*ln(a),
+ * unless k is an even power. Other factors stay together, because ln(a*b) is not ln(a)+ln(b) if both are negative.
+ *
+ * Return true if something was split.
+ */
+static int
+split_logarithms (long v, token_type *p, int *np)
+{
+	part_type	factors[MAX_PARTS];
+	double		c;
+	int		i, j, k, n, start, end, loc, others, first, level, count = 0, modified = false;
+
+	for (i = 1; i < *np; i += 2) {
+		if (p[i].token.operatr != LOGARITHM || !get_operands(p, *np, i, &start, &end) || !found_var(&p[start], i - start, v))
+			continue;
+		n = 0;
+		put_constant(scratch, &n, 0.0, 1);
+		k = split_parts(p, start, i, TIMES, DIVIDE, factors);
+		if (k > 1) {
+			for (j = others = 0, first = -1, c = 1.0; j < k; j++) {
+				if (factors[j].end == factors[j].start + 1 && p[factors[j].start].kind == CONSTANT) {
+					c = (factors[j].op == DIVIDE) ? c / p[factors[j].start].token.constant : c * p[factors[j].start].token.constant;
+				} else {
+					others++;
+					first = (first < 0) ? j : first;
+				}
+			}
+			if (fabs(c) == 1.0 && (others > 1 || factors[first].op != DIVIDE))
+				continue;	/* nothing to split, like ln(-1*a) or ln(a*b) */
+			if (fabs(c) != 1.0) {
+				put_operator(scratch, &n, PLUS, 1);
+				put_constant(scratch, &n, fabs(c), 3);
+				put_operation(scratch, &n, LOGARITHM, 1.0, 2);
+			}
+			put_operator(scratch, &n, (others == 1 && factors[first].op == DIVIDE) ? MINUS : PLUS, 1);
+			level = 3;
+			if (c < 0.0) {
+				put_constant(scratch, &n, -1.0, 3);
+				put_operator(scratch, &n, TIMES, 3);
+				level = 4;
+			}
+			for (j = first; j < k; j++) {
+				if (factors[j].end == factors[j].start + 1 && p[factors[j].start].kind == CONSTANT)
+					continue;
+				if (others == 1) {
+					put_expression(scratch, &n, &p[factors[j].start], factors[j].end - factors[j].start, level);
+					break;
+				}
+				if (j == first && factors[j].op == DIVIDE)
+					put_constant(scratch, &n, 1.0, level);
+				if (j != first || factors[j].op == DIVIDE)
+					put_operator(scratch, &n, factors[j].op, level);
+				put_expression(scratch, &n, &p[factors[j].start], factors[j].end - factors[j].start, level + 1);
+			}
+			put_operation(scratch, &n, LOGARITHM, 1.0, 2);
+			start = factors[0].start;
+		} else {
+			loc = outer_operator(p, start, i);
+			if (loc == 0 || p[loc].token.operatr != POWER || found_var(&p[loc+1], i - (loc + 1), v)
+			    || (i == loc + 2 && p[loc+1].kind == CONSTANT && !keeps_sign(p[loc+1].token.constant)))
+				continue;
+			put_operator(scratch, &n, PLUS, 1);
+			put_expression(scratch, &n, &p[loc+1], i - (loc + 1), 3);
+			put_operator(scratch, &n, TIMES, 2);
+			put_expression(scratch, &n, &p[start], loc - start, 4);
+			put_operation(scratch, &n, LOGARITHM, 1.0, 3);
+		}
+		replace_part(p, np, start, i + 2, n);
+		modified = true;
+		if (++count > 100)
+			break;
+		i = -1;			/* again from the start, the new logarithms might be split too */
+	}
+	return modified;
+}
+
+/*
  * Solve a*ln(f(x)) + b*ln(g(x)) = c, where b is a multiple of a, by raising e to the power of both sides:
  * f(x)*g(x)^(b/a) = e^(c/a).
  *
@@ -1314,6 +1403,8 @@ combine_logarithms (long v, token_type *leftp, int *leftnp, token_type *rightp, 
 	int		i, j, n, n_factors, start, end, n_logs = 0;
 
 	make_difference(leftp, leftnp, rightp, *rightnp, false);
+	*rightnp = 0;			/* so that the equation is still right if this fails */
+	put_constant(rightp, rightnp, 0.0, 1);
 	n = split_parts(leftp, 0, *leftnp, PLUS, MINUS, terms);
 	for (i = 0; i < n; i++) {
 		logs[i] = 0;
@@ -2111,7 +2202,7 @@ solve_by_method (int method, long v, token_type *leftp, int *leftnp, token_type 
 	part_type	factors[MAX_PARTS];
 	short_type	kernel;
 	token_type	want;
-	int		i, rv;
+	int		i, j, rv;
 
 	want.level = 1;
 	want.kind = VARIABLE;
@@ -2153,7 +2244,9 @@ solve_by_method (int method, long v, token_type *leftp, int *leftnp, token_type 
 	case 4:
 		i = expand_asinh(leftp, leftnp);
 		i |= expand_asinh(rightp, rightnp);
-		if (!i && !combine_logarithms(v, leftp, leftnp, rightp, rightnp))
+		j = split_logarithms(v, leftp, leftnp);
+		j |= split_logarithms(v, rightp, rightnp);
+		if (!i && !combine_logarithms(v, leftp, leftnp, rightp, rightnp) && !j)
 			return false;
 		break;
 	default:

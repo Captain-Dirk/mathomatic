@@ -628,3 +628,11 @@ CHANGES MADE TO MATHOMATIC 18.0.0 TO BRING IT UP TO VERSION 18.1.0:
            warning.
 
 Mathomatic version 18.1.0.
+
+CHANGES MADE TO MATHOMATIC 18.1.0 TO BRING IT UP TO THE NEXT VERSION:
+
+12/25/26 - When solving, logarithms are split where the relation stays real
+           for the same values: ln(2*x) into ln(2)+ln(x), ln(1/x) into -ln(x),
+           and ln(x^3) into 3*ln(x), so that y = b*ln(1/x)-3*ln(2*x) is
+           solved. ln(a*x) and ln(x^2) are not split, because that would lose
+           the roots with a negative x.

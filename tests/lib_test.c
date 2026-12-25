@@ -514,6 +514,11 @@ main(void)
 	expect("Y=ln(e)*X", "Y", "X");
 	expect("asinh(X)=asinh(2*X)", "X", "0");
 	expect("X^3-6*X^2+11*X-6=0", "X", "3; 2; 1");
+	expect("Y=B*ln(1/X)-3*ln(2*X)", "X", "1/(e^((Y + (3*ln(2)))/(B + 3)))");
+	expect("Y=ln(2*X)+B*ln(X)+C", "X", "e^((Y - ln(2) - C)/(1 + B))");
+	expect("Y=ln(-2*X)+B*ln(-X)", "X", "-1*(e^((Y - ln(2))/(1 + B)))");
+	expect("Y=ln(X^3)+A*ln(X)", "X", "e^(Y/(3 + A))");
+	expect("Y=2*ln(X*B)+ln(X^2)+C", "X", "((e^(Y - C))/B^2)^(1/4) ?; -1*(((e^(Y - C))/B^2)^(1/4)) ?");
 	expect("X^4-10*X^3+35*X^2-50*X+24=Y-Y", "X", "4; 3; 2; 1");
 	expect("X^3-(2*A-1)*X^2+(A^2-2*A)*X+A^2=0", "X", "A; -1");
 	expect("6*X^3-7*X^2-X+2=0", "X", "2/3; 1; -1/2");
