@@ -659,3 +659,23 @@ CHANGES MADE TO MATHOMATIC 18.1.0 TO BRING IT UP TO VERSION 18.2.0:
            a prime too, which avoids the huge numbers of Euclid's algorithm.
 
 Mathomatic version 18.2.0.
+
+CHANGES MADE TO MATHOMATIC 18.2.0 TO BRING IT UP TO THE NEXT VERSION:
+
+12/25/26 - Simplifying first checks with exact arithmetic if an expression is
+           0: as a fraction of polynomials in its variables, functions, and
+           roots, where the powers of a root are replaced, like
+           ((x+1)^(1/2))^2 with x+1. This finds what the transformations
+           missed, mostly with several roots. If the fraction with both parts
+           multiplied out is shorter than the result, it is used.
+
+           ((p*q)^(1/2))*(p^(1/2)) is p*(q^(1/2)) now and no longer
+           ((p^2)*q)^(1/2), which lost that p is not negative. This is not
+           done if there are complex numbers.
+
+           Symbolic Math Library:
+           A root from a factor that both sides were divided by is only
+           returned if it holds wherever it is real. Since 18.2.0 such roots
+           could be returned, marked as conditional, if they fit at a few
+           special points only.
+

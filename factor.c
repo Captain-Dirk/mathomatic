@@ -948,6 +948,78 @@ factor_power (token_type *equation, int *np)
 	return fpower_recurse(equation, np, 0, 1);
 }
 
+/*
+ * If the factor at "start" is a root x^c with 0 < c < 1, return the location of its power operator, otherwise 0.
+ */
+static int
+root_factor (token_type *equation, int start, int end, double *cp)
+{
+	int	loc = outer_operator(equation, start, end);
+
+	if (loc == 0 || loc != end - 2 || equation[loc].token.operatr != POWER || equation[end-1].kind != CONSTANT
+	    || !(equation[end-1].token.constant > 0.0 && equation[end-1].token.constant < 1.0))
+		return 0;
+	*cp = equation[end-1].token.constant;
+	return loc;
+}
+
+/*
+ * (y*z)^c * y^c is y^(2*c) * z^c for a real root, like ((p*q)^.5)*(p^.5) = p*(q^.5): y^c is real, so y is not negative.
+ * Combining both to ((y^2)*z)^c, as fpower_sub() does, would lose that.
+ * The two factors of a product are at i1 and i2, with the lengths n1 and n2.
+ *
+ * Return true if the expression was modified.
+ */
+static int
+shared_root (token_type *equation, int *np, int i1, int n1, int i2, int n2)
+{
+	part_type	parts[MAX_PARTS];
+	double		c1, c2;
+	int		loc1, loc2, i, k, m, n, t, diff_sign;
+
+	if (((i1 > 0 && equation[i1-1].level >= equation[i2-1].level) ? equation[i1-1].token.operatr : TIMES) != equation[i2-1].token.operatr)
+		return false;		/* one is multiplied, the other divided */
+	loc1 = root_factor(equation, i1, i1 + n1, &c1);
+	loc2 = root_factor(equation, i2, i2 + n2, &c2);
+	if (loc1 == 0 || loc2 == 0 || c1 != c2
+	    || found_var(&equation[i1], n1, IMAGINARY) || found_var(&equation[i2], n2, IMAGINARY))
+		return false;		/* with complex numbers this is not so */
+	if (loc1 - i1 < loc2 - i2) {	/* the product first */
+		t = i1; i1 = i2; i2 = t;
+		t = n1; n1 = n2; n2 = t;
+		t = loc1; loc1 = loc2; loc2 = t;
+	}
+	m = split_parts(equation, i1, loc1, TIMES, DIVIDE, parts);
+	if (m < 2)
+		return false;
+	for (k = 0; k < m; k++) {
+		if (parts[k].op == TIMES && se_compare(&equation[parts[k].start], parts[k].end - parts[k].start,
+		    &equation[i2], loc2 - i2, &diff_sign) && !diff_sign)
+			break;
+	}
+	if (k >= m)
+		return false;
+	for (t = 0; t < 2; t++) {	/* the one behind first, so that the other one stays where it is */
+		n = 0;
+		if ((i1 > i2) == (t == 0)) {	/* (y*z)^c becomes z^c */
+			put_constant(scratch, &n, 1.0, 3);
+			for (i = 0; i < m; i++) {
+				if (i == k)
+					continue;
+				put_operator(scratch, &n, parts[i].op, 2);
+				put_expression(scratch, &n, &equation[parts[i].start], parts[i].end - parts[i].start, 3);
+			}
+			put_operation(scratch, &n, POWER, c1, 1);
+			replace_part(equation, np, i1, i1 + n1, n);
+		} else {			/* y^c becomes y^(2*c) */
+			put_expression(scratch, &n, &equation[i2], loc2 - i2, 2);
+			put_operation(scratch, &n, POWER, 2.0 * c1, 1);
+			replace_part(equation, np, i2, i2 + n2, n);
+		}
+	}
+	return true;
+}
+
 static int
 fpower_recurse (token_type *equation, int *np, int loc, int level)
 {
@@ -980,7 +1052,7 @@ f_again:
 						break;
 				}
 				len2 = k - j;
-				if (fpower_sub(equation, np, loc, i, len1, j, len2, level + 1)) {
+				if (shared_root(equation, np, i, len1, j, len2) || fpower_sub(equation, np, loc, i, len1, j, len2, level + 1)) {
 					modified = true;
 					goto f_again;
 				}

@@ -1664,6 +1664,11 @@ simpa_repeat_side (
 {
 	if (*np <= 0)
 		return;
+	if (is_rational_zero(equation, *np)) {		/* exactly, which the transformations below don't always find */
+		*np = 0;
+		put_constant(equation, np, 0.0, 1);
+		return;
+	}
 	simpa_side(equation, np, quick_flag, frac_flag);
 	if (repeat_flag && *np > 1) {
 		do {
@@ -1676,6 +1681,8 @@ simpa_repeat_side (
 			blt(equation, tes, n_tes * sizeof(token_type));
 		}
 	}
+	if (!frac_flag)
+		shorter_normal_form(equation, np);
 }
 
 /*

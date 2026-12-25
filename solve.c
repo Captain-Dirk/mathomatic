@@ -99,6 +99,7 @@ static int	last_int_var = 0;
 
 static int	other_solutions[16];	/* equation spaces with solutions found by solve_sub() besides its result */
 static int	n_other_solutions;
+static char	other_strict[16];	/* true for those that have to hold wherever they are real, see solve_divisor() */
 
 #if	!LIBRARY
 /*
@@ -1774,6 +1775,7 @@ add_solution (long v, token_type *p, int n, short_type *angle)
 	if (n_other_solutions >= ARR_CNT(other_solutions))
 		return false;
 	en = next_espace();
+	other_strict[n_other_solutions] = false;
 	other_solutions[n_other_solutions++] = en;
 	n_lhs[en] = n_rhs[en] = 0;
 	put_expression(lhs[en], &n_lhs[en], p, n, 1);
@@ -1790,7 +1792,8 @@ add_solution (long v, token_type *p, int n, short_type *angle)
 		if (n_other_solutions >= ARR_CNT(other_solutions))
 			return false;
 		en = next_espace();
-		other_solutions[n_other_solutions++] = en;
+		other_strict[n_other_solutions] = false;
+	other_solutions[n_other_solutions++] = en;
 		n_lhs[en] = n_rhs[en] = 0;
 		put_variable(lhs[en], &n_lhs[en], v, 1);
 		put_constant(rhs[en], &n_rhs[en], 0.0, 1);
@@ -1804,7 +1807,13 @@ add_solution (long v, token_type *p, int n, short_type *angle)
 static void
 solve_divisor (long v, int en)
 {
+	int	i, old_n = n_other_solutions;
+
 	add_solution(v, lhs[en], n_lhs[en], NULL);
+/* Where the factor is 0, the equation holds only if the other side is 0 too. For some values it always is, */
+/* so a root that fits at a few points is not enough here: */
+	for (i = old_n; i < n_other_solutions; i++)
+		other_strict[i] = true;
 }
 
 /*
@@ -4049,7 +4058,8 @@ check_roots (attempt_type *a)
 		for (j = 0; j < i && !(same[j][i] && compared[j][i]); j++)
 			;
 /* With large numbers, a false root might pass because it makes no difference, so it must have been wanted once: */
-		if (j < i || !(trusted || (roots[i].passed >= ROOT_PASSES && (!s.given || !roots[i].failed || roots[i].found))
+		if (j < i || (roots[i].strict && roots[i].failed)
+		    || !(trusted || (roots[i].passed >= ROOT_PASSES && (!s.given || !roots[i].failed || roots[i].found))
 		    || (roots[i].failed == 0 && roots[i].passed + roots[i].likely >= ROOT_PASSES))) {
 			n_lhs[roots[i].en] = 0;
 			n_rhs[roots[i].en] = 0;
@@ -4177,6 +4187,10 @@ solve_attempt (attempt_type *a)
 		simp_trivial(rhs[work], &n_rhs[work]);
 		en = next_espace();
 		copy_espace(work, en);
+		if (is_rational_zero(rhs[en], n_rhs[en])) {	/* before anything is transformed, which can lose that */
+			n_rhs[en] = 0;
+			put_constant(rhs[en], &n_rhs[en], 0.0, 1);
+		}
 		simp_loop(rhs[en], &n_rhs[en]);
 		add_root(a, en);
 		check_roots(a);
@@ -4214,7 +4228,10 @@ solve_attempt (attempt_type *a)
 	}
 	for (i = n_other_solutions - 1; i >= 0; i--) {
 		simp_loop(rhs[other_solutions[i]], &n_rhs[other_solutions[i]]);
+		en = a->n_roots;
 		split_roots(a, other_solutions[i]);
+		for (; en < a->n_roots; en++)
+			a->roots[en].strict = other_strict[i];
 	}
 	if (a->n_roots) {
 		check_roots(a);

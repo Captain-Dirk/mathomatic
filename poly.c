@@ -2237,7 +2237,7 @@ find_greatest_power (
  */
 
 #define	RF_ATOMS	24		/* maximum number of atoms */
-#define	RF_ARENA	(1L << 20)	/* bytes of memory for one call, 130 kB were the most needed */
+#define	RF_ARENA	(4L << 20)	/* bytes of memory for one call */
 #define	RF_MAX		((rf_int) 1 << 62)	/* limit of the coefficients */
 #define	RF_MAX_POWER	64		/* largest integer power that is calculated */
 #define	RF_MAX_DEGREE	255
@@ -2262,12 +2262,18 @@ static struct {
 	token_type	*p;		/* the expression, in the arena */
 	int		n;
 	long		v;		/* the variable, if it is one */
+	int		root;		/* q if it is a root u^(1/q), otherwise 0 */
+	int		reducible;	/* true if u is a polynomial, so that atom^q is replaced with it */
+	rf_poly		radicand;	/* u */
 } rf_atoms[RF_ATOMS];
 
 static char	*rf_arena;
 static size_t	rf_used;
 static jmp_buf	rf_jmp;			/* where to go if a conversion is not possible */
 static int	rf_nv;			/* number of atoms */
+static int	rf_roots;		/* number of them that are reducible roots */
+static int	rf_no_gcd;		/* true to leave common factors in fractions, which is enough to see if one is 0 */
+static long	rf_max_terms;		/* a product with more terms than this is not calculated */
 
 static void
 rf_fail (void)
@@ -2304,7 +2310,9 @@ rf_start (void)
 	if (rf_arena == NULL && (rf_arena = (char *) malloc(RF_ARENA)) == NULL)
 		return false;
 	rf_used = 0;
-	rf_nv = 0;
+	rf_nv = rf_roots = 0;
+	rf_no_gcd = false;
+	rf_max_terms = 1000000L;
 	return true;
 }
 
@@ -2374,6 +2382,27 @@ rf_new (int n)
 	a.n = 0;
 	a.t = (rf_term *) rf_alloc((size_t) max(n, 1) * sizeof(rf_term));
 	return a;
+}
+
+/*
+ * Release the memory allocated since "mark", which is a former value of rf_used, except that of one or two polynomials,
+ * which are moved down. They have to be in the order they were allocated; bp may be NULL.
+ */
+static void
+rf_keep (size_t mark, rf_poly *ap, rf_poly *bp)
+{
+	rf_poly	*pp;
+	size_t	size;
+
+	for (pp = ap; pp; pp = (pp == ap) ? bp : NULL) {
+		if ((char *) pp->t < rf_arena + mark)
+			continue;		/* older than the mark */
+		size = ((size_t) max(pp->n, 1) * sizeof(rf_term) + 15) & ~(size_t) 15;
+		memmove(rf_arena + mark, pp->t, (size_t) pp->n * sizeof(rf_term));
+		pp->t = (rf_term *) (rf_arena + mark);
+		mark += size;
+	}
+	rf_used = mark;
 }
 
 static rf_poly
@@ -2509,7 +2538,7 @@ rf_mul (rf_poly a, rf_poly b)
 
 	if (a.n == 0 || b.n == 0)
 		return rf_constant(0);
-	if ((long) a.n * b.n > 1000000L)
+	if ((long) a.n * b.n > rf_max_terms)
 		rf_fail();
 	count_work(a.n * b.n);
 	r = rf_new(a.n * b.n);
@@ -2618,11 +2647,13 @@ static int
 rf_divide (rf_poly a, rf_poly b, rf_poly *qp)
 {
 	rf_poly	q = rf_constant(0), t = rf_constant(1);
+	size_t	mark;
 	int	k, m;
 
 	if (b.n == 0)
 		rf_fail();
 	while (a.n > 0) {
+		mark = rf_used;
 		for (k = 0; k < rf_nv; k++) {
 			m = a.t[0].e[k] - b.t[0].e[k];
 			if (m < 0)
@@ -2634,6 +2665,7 @@ rf_divide (rf_poly a, rf_poly b, rf_poly *qp)
 		t.t[0].c = a.t[0].c / b.t[0].c;
 		q = rf_add(q, t, 1);
 		a = rf_add(a, rf_mul(t, b), -1);
+		rf_keep(mark, &q, &a);
 	}
 	*qp = q;
 	return true;
@@ -2685,9 +2717,12 @@ rf_prem (rf_poly a, rf_poly b, int v)
 {
 	int	db = rf_degree(b, v), da;
 	rf_poly	lb = rf_coefficient(b, v, db);
+	size_t	mark;
 
 	while ((da = rf_degree(a, v)) >= db) {
+		mark = rf_used;
 		a = rf_add(rf_mul(lb, a), rf_shift(rf_mul(rf_coefficient(a, v, da), b), v, da - db), -1);
+		rf_keep(mark, &a, NULL);
 	}
 	return a;
 }
@@ -3263,6 +3298,7 @@ static rf_poly
 rf_gcd (rf_poly a, rf_poly b)
 {
 	rf_poly	ca, cb, c, r, t;
+	size_t	mark;
 	int	v;
 
 	if (a.n == 0)
@@ -3289,6 +3325,7 @@ rf_gcd (rf_poly a, rf_poly b)
 		b = t;
 	}
 	for (;;) {
+		mark = rf_used;
 		r = rf_prem(a, b, v);
 		if (r.n == 0)
 			break;
@@ -3296,6 +3333,7 @@ rf_gcd (rf_poly a, rf_poly b)
 			return c;
 		a = b;
 		b = rf_exact(r, rf_content(r, v));
+		rf_keep(mark, &b, NULL);
 	}
 	return rf_positive(rf_mul(c, b));
 }
@@ -3315,6 +3353,40 @@ rf_int_content (rf_poly a)
 }
 
 /*
+ * Replace the powers of roots: with r = u^(1/q), r^q is u. That is so wherever r is real.
+ */
+static rf_poly
+rf_reduce_roots (rf_poly a)
+{
+	rf_poly	low, high;
+	int	i, k, q, again;
+
+	if (rf_roots == 0)
+		return a;
+	do {
+		again = false;
+		for (k = 0; k < rf_nv; k++) {
+			q = rf_atoms[k].root;
+			if (q == 0 || !rf_atoms[k].reducible || rf_degree(a, k) < q)
+				continue;
+			low = rf_new(a.n);
+			high = rf_new(a.n);
+			for (i = 0; i < a.n; i++) {
+				if (a.t[i].e[k] >= q) {
+					high.t[high.n] = a.t[i];
+					high.t[high.n++].e[k] -= q;
+				} else {
+					low.t[low.n++] = a.t[i];
+				}
+			}
+			a = rf_add(low, rf_mul(high, rf_atoms[k].radicand), 1);
+			again = true;
+		}
+	} while (again);
+	return a;
+}
+
+/*
  * Cancel the common factors of num and den, and make the leading coefficient of den positive.
  */
 static rf_frac
@@ -3324,6 +3396,8 @@ rf_reduce (rf_poly num, rf_poly den)
 	rf_poly	g;
 	rf_int	k;
 
+	num = rf_reduce_roots(num);
+	den = rf_reduce_roots(den);
 	if (den.n == 0)
 		rf_fail();		/* division by zero */
 	if (num.n == 0) {
@@ -3333,6 +3407,13 @@ rf_reduce (rf_poly num, rf_poly den)
 	}
 	if (rf_is_constant(den)) {
 		k = rf_igcd(rf_int_content(num), den.t[0].c);
+		g = rf_constant((den.t[0].c < 0) ? -k : k);
+	} else if (rf_no_gcd) {
+		if (rf_equal(num, den)) {
+			f.num = f.den = rf_constant(1);
+			return f;
+		}
+		k = rf_igcd(rf_int_content(num), rf_int_content(den));
 		g = rf_constant((den.t[0].c < 0) ? -k : k);
 	} else {
 		g = rf_gcd(num, den);
@@ -3360,7 +3441,7 @@ static rf_frac
 rf_frac_mul (rf_frac a, rf_frac b)
 {
 	if (rf_is_one(a.den) && rf_is_one(b.den)) {
-		a.num = rf_mul(a.num, b.num);
+		a.num = rf_reduce_roots(rf_mul(a.num, b.num));
 		return a;
 	}
 	return rf_reduce(rf_mul(a.num, b.num), rf_mul(a.den, b.den));
@@ -3391,7 +3472,7 @@ rf_frac_power (rf_frac a, int k)
 	}
 	a.num = rf_power(a.num, k);
 	a.den = rf_power(a.den, k);
-	return a;
+	return rf_roots ? rf_reduce(a.num, a.den) : a;
 }
 
 static rf_frac
@@ -3432,8 +3513,46 @@ rf_from_atom (token_type *p, int n)
 	blt(rf_atoms[k].p, p, n * sizeof(token_type));
 	rf_atoms[k].n = n;
 	rf_atoms[k].v = (n == 1) ? p[0].token.variable : 0;
+	rf_atoms[k].root = 0;
 	rf_nv++;
 	return rf_from_poly(rf_atom(k));
+}
+
+static rf_frac rf_from_tokens(token_type *p, int n);
+
+/*
+ * u^(num/den): the root u^(1/den) is an atom, of which this is a power. u is p[0..loc], followed by the power operator.
+ */
+static rf_frac
+rf_from_root (token_type *p, int loc, int num, int den)
+{
+	token_type	*copy;
+	rf_frac		base;
+	int		k, diff_sign, n = loc + 2;
+
+	copy = (token_type *) rf_alloc(n * sizeof(token_type));
+	blt(copy, p, n * sizeof(token_type));
+	copy[n-1].kind = CONSTANT;
+	copy[n-1].level = copy[loc].level;
+	copy[n-1].token.constant = 1.0 / den;
+	for (k = 0; k < rf_nv; k++) {
+		if (rf_atoms[k].root == den && se_compare(rf_atoms[k].p, rf_atoms[k].n, copy, n, &diff_sign) && !diff_sign)
+			break;
+	}
+	if (k >= rf_nv) {
+		base = rf_from_tokens(p, loc);		/* this might add atoms */
+		if (rf_nv >= RF_ATOMS)
+			rf_fail();
+		k = rf_nv++;
+		rf_atoms[k].p = copy;
+		rf_atoms[k].n = n;
+		rf_atoms[k].v = 0;
+		rf_atoms[k].root = den;
+		rf_atoms[k].reducible = rf_is_one(base.den);
+		rf_atoms[k].radicand = base.num;
+		rf_roots += rf_atoms[k].reducible;
+	}
+	return rf_frac_power(rf_from_poly(rf_atom(k)), num);
 }
 
 static rf_frac
@@ -3441,7 +3560,7 @@ rf_from_tokens (token_type *p, int n)
 {
 	rf_frac	f, g;
 	int	i, k, start, level, op = 0, kind = 0;
-	double	d;
+	double	d, numerator, denominator;
 
 	count_work(n);
 	if (n == 1) {
@@ -3482,12 +3601,33 @@ rf_from_tokens (token_type *p, int n)
 		}
 	}
 	i = outer_operator(p, 0, n);
-	if (i == n - 2 && p[i].token.operatr == POWER && p[n-1].kind == CONSTANT) {
-		d = p[n-1].token.constant;
+	if (i && p[i].token.operatr == POWER && ((i == n - 2 && p[n-1].kind == CONSTANT)	/* a number, or one divided by another */
+	    || (i == n - 4 && p[n-3].kind == CONSTANT && p[n-2].token.operatr == DIVIDE && p[n-1].kind == CONSTANT))) {
+		d = (i == n - 2) ? p[n-1].token.constant : p[n-3].token.constant / p[n-1].token.constant;
 		if (d == floor(d) && fabs(d) <= RF_MAX_POWER)
 			return rf_frac_power(rf_from_tokens(p, i), (int) d);
+		if (f_to_fraction(d, &numerator, &denominator) && denominator >= 2.0 && denominator <= 12.0 && fabs(numerator) <= RF_MAX_POWER)
+			return rf_from_root(p, i, (int) numerator, (int) denominator);
 	}
 	return rf_from_atom(p, n);
+}
+
+/*
+ * Return the number of tokens that rf_put_poly() makes of a polynomial.
+ */
+static int
+rf_size (rf_poly a)
+{
+	int	i, k, n = 1;
+
+	for (i = 0; i < a.n; i++) {
+		n += 2;
+		for (k = 0; k < rf_nv; k++) {
+			if (a.t[i].e[k])
+				n += 1 + rf_atoms[k].n + ((a.t[i].e[k] > 1) ? 2 : 0);
+		}
+	}
+	return n;
 }
 
 /*
@@ -3851,4 +3991,69 @@ polynomial_factors (token_type *p, int n, long v, int *ens, int max_factors)
 		put_constant(rhs[en], &n_rhs[en], 0.0, 1);
 	}
 	return n_items;
+}
+
+/*
+ * Return true if an expression is 0 for all values where it is real: as a rational function of its variables,
+ * functions and roots, with the powers of roots reduced, its numerator is 0.
+ */
+int
+is_rational_zero (token_type *p, int n)
+{
+	volatile int	gcd;
+	int		i, level;
+
+	if (n < 3)
+		return false;
+	level = min_level(p, n);
+	for (i = 1; i < n && p[i].level != level; i += 2)
+		;
+	if (i >= n || (p[i].token.operatr != PLUS && p[i].token.operatr != MINUS))
+		return false;		/* only a sum can be recognized this way */
+	for (gcd = 0; gcd < 2; gcd++) {	/* first without, common divisors with several variables can have huge numbers in between */
+		if (!rf_start())
+			return false;
+		rf_no_gcd = !gcd;
+		rf_max_terms = 4000L + 40L * n;
+		if (setjmp(rf_jmp) == 0)
+			return rf_from_tokens(p, n).num.n == 0;
+	}
+	return false;
+}
+
+/*
+ * Replace an expression with its normal form as a rational function, if that is shorter:
+ * the numerator divided by the denominator, both multiplied out, without common factors, and with the powers of roots reduced.
+ *
+ * Return true if the expression was replaced.
+ */
+int
+shorter_normal_form (token_type *equation, int *np)
+{
+	token_type	*save;
+	rf_frac		r;
+	int		n = 0, old_n = *np;
+
+	if (old_n < 7 || !rf_start() || setjmp(rf_jmp) != 0)
+		return false;
+	rf_max_terms = 4L * old_n;	/* much longer in between means not shorter in the end */
+	r = rf_from_tokens(equation, old_n);
+	if (rf_size(r.num) + (rf_is_one(r.den) ? 0 : rf_size(r.den)) > old_n + 16)
+		return false;
+	save = (token_type *) rf_alloc(old_n * sizeof(token_type));
+	blt(save, equation, old_n * sizeof(token_type));
+	if (rf_is_one(r.den)) {
+		rf_put_poly(equation, &n, r.num, 1);
+	} else {
+		rf_put_poly(equation, &n, r.num, 2);
+		put_operator(equation, &n, DIVIDE, 1);
+		rf_put_poly(equation, &n, r.den, 2);
+	}
+	elim_loop(equation, &n);
+	if (n >= old_n) {
+		blt(equation, save, old_n * sizeof(token_type));
+		return false;
+	}
+	*np = n;
+	return true;
 }

@@ -246,6 +246,8 @@ int poly_in_v_sub(token_type *p1, int n, long v, int allow_divides);
 int poly_in_v(token_type *p1, int n, long v, int allow_divides);
 int poly_factor(token_type *equation, int *np, int do_repeat);
 int polynomial_factors(token_type *p, int n, long v, int *ens, int max_factors);
+int is_rational_zero(token_type *p, int n);
+int shorter_normal_form(token_type *equation, int *np);
 void free_rational(void);
 int remove_factors(void);
 int poly_gcd(token_type *larger, int llen, token_type *smaller, int slen, long v);
