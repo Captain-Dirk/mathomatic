@@ -676,3 +676,9 @@ CHANGES MADE TO MATHOMATIC 18.1.0 TO BRING IT UP TO VERSION 18.2.0:
 
 Mathomatic version 18.2.0.
 
+CHANGES MADE TO MATHOMATIC 18.2.0 TO BRING IT UP TO THE NEXT VERSION:
+
+12/25/26 - Symbolic Math Library:
+           The derivative by a variable that is not in an expression is 0.
+           It was a negative zero, which is -0.0 in code if the library is
+           compiled with -ffast-math.

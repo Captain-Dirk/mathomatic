@@ -191,7 +191,7 @@ static matho_expression *
 new_expression (matho_relation *relation, const token_type *tokens, int n)
 {
 	matho_expression	*e;
-	int			en, len;
+	int			i, en, len;
 
 	e = (matho_expression *) allocate(sizeof(*e));
 	e->relation = relation;
@@ -199,9 +199,14 @@ new_expression (matho_relation *relation, const token_type *tokens, int n)
 	relation->newest = e;
 	e->tokens = (token_type *) allocate(n * sizeof(token_type));
 	memcpy(e->tokens, tokens, n * sizeof(token_type));
+/* No negative zero, which is -0.0 in code. Assigning 0.0 is removed by a compiler that is told to ignore the sign of zero. */
+	for (i = 0; i < n; i += 2) {
+		if (e->tokens[i].kind == CONSTANT && e->tokens[i].token.constant == 0.0)
+			memset(&e->tokens[i].token.constant, 0, sizeof(e->tokens[i].token.constant));
+	}
 	e->n_tokens = n;
 	en = next_espace();
-	load_side(lhs[en], &n_lhs[en], tokens, n);
+	load_side(lhs[en], &n_lhs[en], e->tokens, n);
 	fractions_and_group(lhs[en], &n_lhs[en]);
 	e->shown = (token_type *) allocate(n_lhs[en] * sizeof(token_type));
 	memcpy(e->shown, lhs[en], n_lhs[en] * sizeof(token_type));

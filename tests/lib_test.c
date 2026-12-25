@@ -204,6 +204,11 @@ test_normal_distribution(void)
 	x[1] = 5.0;
 	expect_value("Y=erfc(X)", "Y", x, 1.5374597944280349e-12);
 
+	r = matho_relation_new("C^2 = F*K + T*R", names, &error);
+	slope = matho_derivative(matho_solve(r, 2, &error), 3, &error);
+	check("the derivative by a variable that is not used is 0, not -0", slope && !signbit(matho_value(slope, x))
+	    && strcmp(matho_code(slope, MATHO_C, NULL, &error), "0.0") == 0);
+	matho_relation_free(r);
 	r = matho_relation_new("C = exp(-R*T)*(F*normcdf((ln(F/K)+V^2*T/2)/(V*T^.5)) - K*normcdf((ln(F/K)-V^2*T/2)/(V*T^.5)))", names, &error);
 	price = matho_solve(r, 0, &error);
 	delta = matho_derivative(price, 1, &error);
