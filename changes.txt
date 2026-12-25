@@ -629,7 +629,7 @@ CHANGES MADE TO MATHOMATIC 18.0.0 TO BRING IT UP TO VERSION 18.1.0:
 
 Mathomatic version 18.1.0.
 
-CHANGES MADE TO MATHOMATIC 18.1.0 TO BRING IT UP TO THE NEXT VERSION:
+CHANGES MADE TO MATHOMATIC 18.1.0 TO BRING IT UP TO VERSION 18.2.0:
 
 12/25/26 - When solving, logarithms are split where the relation stays real
            for the same values: ln(2*x) into ln(2)+ln(x), ln(1/x) into -ln(x),
@@ -650,3 +650,12 @@ CHANGES MADE TO MATHOMATIC 18.1.0 TO BRING IT UP TO THE NEXT VERSION:
            No roots are lost where a factor is 0 that both sides were divided
            by, when a root was isolated, like x = 1 of
            7-5*x^(1/2)-7*x+5*x^(3/2) = 0.
+
+           Polynomials with numbers as coefficients are factored completely,
+           so that x^5+9*x^4-8*x^3-165*x^2-317*x-168 = 0 is solved, which is
+           (x+1)*(x+3)*(x+8)*(x^2-3*x-7). The factors are found modulo a
+           prime (Cantor and Zassenhaus) and then combined. The greatest
+           common divisor of polynomials in one variable is calculated modulo
+           a prime too, which avoids the huge numbers of Euclid's algorithm.
+
+Mathomatic version 18.2.0.

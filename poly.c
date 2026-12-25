@@ -2692,6 +2692,552 @@ rf_prem (rf_poly a, rf_poly b, int v)
 	return a;
 }
 
+/*
+ * Complete factoring of a polynomial in one variable with integer coefficients and without repeated factors.
+ * It is factored modulo a prime that is larger than twice any coefficient that a factor can have,
+ * by the algorithm of Cantor and Zassenhaus. Then the products of these factors are searched for
+ * that divide the polynomial over the integers. The prime is below 2^31, so that products fit into 64 bits;
+ * polynomials with coefficients too large for that are not factored.
+ */
+
+#define	RF_FACTOR_DEGREE	24	/* highest degree of a polynomial that is factored */
+#define	RF_MODULAR_FACTORS	14	/* most factors modulo the prime, as their combinations are tried */
+
+typedef struct {
+	int	n;				/* degree, -1 for the polynomial 0 */
+	rf_int	c[2*RF_FACTOR_DEGREE+2];	/* coefficients of x^0, x^1, ... */
+} rf_dense;
+
+static rf_int	rf_p;				/* the prime of the pm_ functions */
+
+static rf_int
+pm_inverse (rf_int a)
+{
+	rf_int	t = 0, new_t = 1, r = rf_p, new_r = a, q, tmp;
+
+	while (new_r) {
+		q = r / new_r;
+		tmp = t - q * new_t;
+		t = new_t;
+		new_t = tmp;
+		tmp = r - q * new_r;
+		r = new_r;
+		new_r = tmp;
+	}
+	return (t < 0) ? t + rf_p : t;
+}
+
+static void
+pm_trim (rf_dense *a)
+{
+	while (a->n >= 0 && a->c[a->n] == 0)
+		a->n--;
+}
+
+static void
+pm_monic (rf_dense *a)
+{
+	rf_int	inverse;
+	int	i;
+
+	if (a->n < 0 || a->c[a->n] == 1)
+		return;
+	inverse = pm_inverse(a->c[a->n]);
+	for (i = 0; i <= a->n; i++)
+		a->c[i] = a->c[i] * inverse % rf_p;
+}
+
+/*
+ * Divide a by f, which is monic: the remainder is left in a, the quotient stored in q, if that is not NULL.
+ */
+static void
+pm_divide (rf_dense *a, const rf_dense *f, rf_dense *q)
+{
+	rf_int	c;
+	int	i, j;
+
+	count_work(1 + a->n / 4);
+	if (q)
+		q->n = (a->n < f->n) ? -1 : a->n - f->n;
+	for (i = a->n; i >= f->n; i--) {
+		c = a->c[i];
+		if (q)
+			q->c[i-f->n] = c;
+		if (c == 0)
+			continue;
+		for (j = 0; j <= f->n; j++)
+			a->c[i-f->n+j] = (a->c[i-f->n+j] + (rf_p - c) * f->c[j]) % rf_p;
+	}
+	a->n = min(a->n, f->n - 1);
+	pm_trim(a);
+}
+
+/*
+ * r = a * b, modulo f if that is not NULL. r may be a or b.
+ */
+static void
+pm_multiply (rf_dense *r, const rf_dense *a, const rf_dense *b, const rf_dense *f)
+{
+	rf_dense	t;
+	int		i, j;
+
+	t.n = (a->n < 0 || b->n < 0) ? -1 : a->n + b->n;
+	for (i = 0; i <= t.n; i++)
+		t.c[i] = 0;
+	for (i = 0; i <= a->n; i++) {
+		if (a->c[i] == 0)
+			continue;
+		for (j = 0; j <= b->n; j++)
+			t.c[i+j] = (t.c[i+j] + a->c[i] * b->c[j]) % rf_p;
+	}
+	if (f)
+		pm_divide(&t, f, NULL);
+	*r = t;
+}
+
+/*
+ * r = a^e modulo f. r may be a.
+ */
+static void
+pm_power (rf_dense *r, const rf_dense *a, rf_int e, const rf_dense *f)
+{
+	rf_dense	base = *a, result;
+
+	result.n = 0;
+	result.c[0] = 1;
+	for (; e > 0; e >>= 1) {
+		if (e & 1)
+			pm_multiply(&result, &result, &base, f);
+		if (e > 1)
+			pm_multiply(&base, &base, &base, f);
+	}
+	*r = result;
+}
+
+/*
+ * g = the monic greatest common divisor of a and b.
+ */
+static void
+pm_gcd (rf_dense *g, const rf_dense *a, const rf_dense *b)
+{
+	rf_dense	x = *a, y = *b, t;
+
+	while (y.n >= 0) {
+		pm_monic(&y);
+		t = x;
+		pm_divide(&t, &y, NULL);
+		x = y;
+		y = t;
+	}
+	pm_monic(&x);
+	*g = x;
+}
+
+/*
+ * a = a - c, for a constant c from 0 to p-1 times x^k, k is 0 or 1.
+ */
+static void
+pm_subtract (rf_dense *a, rf_int c, int k)
+{
+	while (a->n < k)
+		a->c[++a->n] = 0;
+	a->c[k] = (a->c[k] + rf_p - c) % rf_p;
+	pm_trim(a);
+}
+
+/*
+ * Split f, a monic product of different irreducible polynomials of degree d, into these, and append them to out[].
+ *
+ * Return the new number of polynomials in out[], -1 if that failed.
+ */
+static int
+pm_equal_degree (const rf_dense *f, int d, rf_dense *out, int n_out, int max_out, unsigned long long *seedp)
+{
+	rf_dense	a, s, product, g, q;
+	int		i, tries;
+
+	if (f->n == d) {
+		if (n_out >= max_out)
+			return -1;
+		out[n_out++] = *f;
+		return n_out;
+	}
+	for (tries = 0; tries < 100; tries++) {
+		a.n = f->n - 1;			/* a random polynomial, always the same sequence */
+		for (i = 0; i <= a.n; i++) {
+			*seedp = *seedp * 6364136223846793005ULL + 1442695040888963407ULL;
+			a.c[i] = (rf_int) ((*seedp >> 33) % (unsigned long long) rf_p);
+		}
+		pm_trim(&a);
+		if (a.n < 1)
+			continue;
+/* a^((p^d-1)/2) is 1 modulo about half of the factors: (p^d-1)/2 = (1+p+...+p^(d-1))*(p-1)/2 */
+		s = product = a;
+		for (i = 1; i < d; i++) {
+			pm_power(&s, &s, rf_p, f);
+			pm_multiply(&product, &product, &s, f);
+		}
+		pm_power(&g, &product, (rf_p - 1) / 2, f);
+		pm_subtract(&g, 1, 0);
+		pm_gcd(&g, &g, f);
+		if (g.n <= 0 || g.n >= f->n)
+			continue;
+		a = *f;
+		pm_divide(&a, &g, &q);
+		n_out = pm_equal_degree(&g, d, out, n_out, max_out, seedp);
+		if (n_out < 0)
+			return -1;
+		return pm_equal_degree(&q, d, out, n_out, max_out, seedp);
+	}
+	return -1;
+}
+
+/*
+ * Factor f, which is monic and has no repeated factors, modulo the prime.
+ *
+ * Return the number of factors stored in out[], -1 if that failed.
+ */
+static int
+pm_factor (const rf_dense *f0, rf_dense *out, int max_out)
+{
+	rf_dense		f = *f0, h, g, t;
+	unsigned long long	seed = 1;
+	int			d, n_out = 0;
+
+	h.n = 1;			/* x^(p^d) - x is the product of all irreducible polynomials with a degree that divides d */
+	h.c[0] = 0;
+	h.c[1] = 1;
+	for (d = 1; 2 * d <= f.n; d++) {
+		pm_power(&h, &h, rf_p, &f);
+		t = h;
+		pm_subtract(&t, 1, 1);
+		pm_gcd(&g, &t, &f);
+		if (g.n > 0) {
+			n_out = pm_equal_degree(&g, d, out, n_out, max_out, &seed);
+			if (n_out < 0)
+				return -1;
+			t = f;
+			pm_divide(&t, &g, &f);
+			pm_divide(&h, &f, NULL);
+		}
+	}
+	if (f.n > 0) {
+		if (n_out >= max_out)
+			return -1;
+		out[n_out++] = f;
+	}
+	return n_out;
+}
+
+/*
+ * If g[0..ng] divides f[0..nf] over the integers, return true with the quotient in q[]. q may be f.
+ */
+static int
+rf_divide_dense (const rf_int *f, int nf, const rf_int *g, int ng, rf_int *q)
+{
+	rf_int	r[RF_FACTOR_DEGREE+1], c, t;
+	int	i, j;
+
+	for (i = 0; i <= nf; i++)
+		r[i] = f[i];
+	for (i = nf; i >= ng; i--) {
+		if (r[i] % g[ng])
+			return false;
+		c = r[i] / g[ng];
+		for (j = 0; c && j <= ng; j++) {
+			t = (g[j] < 0) ? -g[j] : g[j];
+			if (t && ((c < 0) ? -c : c) >= RF_MAX / t)
+				return false;
+			t = r[i-ng+j] - c * g[j];
+			if (t >= RF_MAX || t <= -RF_MAX)
+				return false;
+			r[i-ng+j] = t;
+		}
+		r[i] = c;		/* the quotient is collected above the remainder */
+	}
+	for (i = 0; i < ng; i++) {
+		if (r[i])
+			return false;
+	}
+	for (i = 0; i <= nf - ng; i++)
+		q[i] = r[i+ng];
+	return true;
+}
+
+/*
+ * Compare two factors, so that their order doesn't depend on how they were found:
+ * by degree, linear ones by their root, others by their coefficients.
+ */
+static int
+rf_compare_dense (const rf_dense *a, const rf_dense *b)
+{
+	double	d;
+	int	i;
+
+	if (a->n != b->n)
+		return a->n - b->n;
+	if (a->n == 1) {
+		d = (double) b->c[0] * (double) a->c[1] - (double) a->c[0] * (double) b->c[1];
+		return (d > 0.0) - (d < 0.0);
+	}
+	for (i = a->n; i >= 0; i--) {
+		if (a->c[i] != b->c[i])
+			return (a->c[i] > b->c[i]) ? 1 : -1;
+	}
+	return 0;
+}
+
+/*
+ * Factor the polynomial with the coefficients a[0..n] completely. It has no repeated factors, and a[0] is not 0.
+ *
+ * Return the number of irreducible factors stored in out[], with integer coefficients and a positive highest one,
+ * 1 if it is irreducible, or 0 if that is not known, because the coefficients or the number of combinations are too large.
+ */
+static int
+rf_factor_dense (const rf_int *a, int n, rf_dense *out, int max_out)
+{
+	static const rf_int	primes[] = { 2147483647LL, 2147483629LL, 2147483587LL, 2147483579LL, 2147483563LL, 2147483549LL };
+	rf_dense	*factors, *best, f, d, g;
+	rf_int		fz[RF_FACTOR_DEGREE+1], gz[RF_FACTOR_DEGREE+1], c, content, best_p = 0;
+	double		norm = 0.0, binomial = 1.0;
+	int		active[RF_FACTOR_DEGREE], idx[RF_FACTOR_DEGREE];
+	int		i, j, k, s, m = 0, nf = n, ds, tried = 0, n_out = 0, found;
+
+	if (n < 2 || n > RF_FACTOR_DEGREE || a[0] == 0 || a[n] == 0)
+		return 0;
+/* The coefficients of a factor g of degree k are at most binomial(k, k/2) times the norm of f (Mignotte), */
+/* and a[n]/lc(g)*g is what is reconstructed, of a degree up to n/2: */
+	for (i = 0; i <= n; i++)
+		norm += (double) a[i] * (double) a[i];
+	for (i = 1; i <= n / 4; i++)
+		binomial *= (double) (n / 2 - i + 1) / i;
+	if (!(2.0 * fabs((double) a[n]) * ceil(binomial) * sqrt(norm) + 2.0 < (double) primes[ARR_CNT(primes)-1]))
+		return 0;
+	factors = (rf_dense *) rf_alloc(2 * RF_FACTOR_DEGREE * sizeof(rf_dense));
+	best = &factors[RF_FACTOR_DEGREE];
+	for (i = 0; i < ARR_CNT(primes) && tried < 3 && m != 1; i++) {	/* use the prime with the fewest factors */
+		rf_p = primes[i];
+		f.n = n;
+		d.n = n - 1;
+		for (j = 0; j <= n; j++) {
+			f.c[j] = (a[j] % rf_p + rf_p) % rf_p;
+			if (j)
+				d.c[j-1] = f.c[j] * j % rf_p;
+		}
+		pm_monic(&f);
+		pm_trim(&d);
+		pm_gcd(&g, &f, &d);
+		if (g.n != 0)
+			continue;		/* it has repeated factors modulo this prime */
+		k = pm_factor(&f, factors, RF_FACTOR_DEGREE);
+		if (k < 1)
+			continue;
+		tried++;
+		if (m == 0 || k < m) {
+			m = k;
+			best_p = rf_p;
+			blt(best, factors, k * sizeof(rf_dense));
+		}
+	}
+	if (m == 0 || m > RF_MODULAR_FACTORS)
+		return 0;
+	rf_p = best_p;
+	for (i = 0; i <= n; i++)
+		fz[i] = a[i];
+	for (i = 0; i < m; i++)
+		active[i] = i;
+/* Try the products of s of the m factors, the smaller ones first, so that what divides is irreducible: */
+	for (s = 1; s < m; s += !found) {
+		found = false;
+		for (i = 0; i < s; i++)
+			idx[i] = i;
+		for (;;) {
+			count_work(1);
+			for (i = ds = 0; i < s; i++)
+				ds += best[active[idx[i]]].n;
+			if (2 * ds <= nf) {
+				c = (fz[nf] % rf_p + rf_p) % rf_p;	/* first only the constant, it has to divide that of lc*f */
+				for (i = 0; i < s; i++)
+					c = c * best[active[idx[i]]].c[0] % rf_p;
+				if (c > rf_p / 2)
+					c -= rf_p;
+				if (c != 0 && (fz[nf] * fz[0]) % c == 0) {
+					g.n = 0;
+					g.c[0] = (fz[nf] % rf_p + rf_p) % rf_p;
+					for (i = 0; i < s; i++)
+						pm_multiply(&g, &g, &best[active[idx[i]]], NULL);
+					for (i = 0, content = 0; i <= ds; i++) {
+						gz[i] = (g.c[i] > rf_p / 2) ? g.c[i] - rf_p : g.c[i];
+						content = rf_igcd(content, gz[i]);
+					}
+					if (gz[ds] < 0)
+						content = -content;
+					for (i = 0; i <= ds; i++)
+						gz[i] /= content;
+					if (rf_divide_dense(fz, nf, gz, ds, fz)) {
+						if (n_out + 1 >= max_out)
+							return 0;
+						g.n = ds;
+						for (i = 0; i <= ds; i++)
+							g.c[i] = gz[i];
+						for (i = n_out++; i > 0 && rf_compare_dense(&g, &out[i-1]) < 0; i--)
+							out[i] = out[i-1];
+						out[i] = g;
+						nf -= ds;
+						for (i = j = k = 0; i < m; i++) {	/* remove the factors used */
+							if (k < s && idx[k] == i)
+								k++;
+							else
+								active[j++] = active[i];
+						}
+						m = j;
+						found = true;
+						break;
+					}
+				}
+			}
+			for (i = s - 1; i >= 0 && idx[i] == m - s + i; i--)
+				;
+			if (i < 0)
+				break;
+			idx[i]++;
+			for (j = i + 1; j < s; j++)
+				idx[j] = idx[j-1] + 1;
+		}
+	}
+	g.n = nf;				/* what is left is irreducible */
+	for (i = 0; i <= nf; i++)
+		g.c[i] = (fz[nf] < 0) ? -fz[i] : fz[i];
+	for (i = n_out++; i > 0 && rf_compare_dense(&g, &out[i-1]) < 0; i--)
+		out[i] = out[i-1];
+	out[i] = g;
+	return n_out;
+}
+
+/*
+ * Return the polynomial in atom "v" with the coefficients c[0..n] times "scale".
+ */
+static rf_poly
+rf_from_dense (const rf_int *c, int n, int v, rf_int scale)
+{
+	rf_poly	r = rf_new(n + 1);
+	int	i;
+
+	for (i = n; i >= 0; i--) {		/* the highest power first */
+		if (c[i] == 0)
+			continue;
+		memset(&r.t[r.n], 0, sizeof(rf_term));
+		r.t[r.n].c = rf_imul(c[i], scale);
+		r.t[r.n++].e[v] = (unsigned char) i;
+	}
+	return r;
+}
+
+/*
+ * Store the coefficients of a polynomial in atom "v" alone in c[], divided by their greatest common divisor *contentp.
+ *
+ * Return its degree, -1 if it has other atoms or its degree is not from 1 to RF_FACTOR_DEGREE.
+ */
+static int
+rf_to_dense (rf_poly f, int v, rf_int *c, rf_int *contentp)
+{
+	int	i, k, n = rf_degree(f, v);
+
+	if (n < 1 || n > RF_FACTOR_DEGREE)
+		return -1;
+	for (i = 0; i <= n; i++)
+		c[i] = 0;
+	*contentp = 0;
+	for (i = 0; i < f.n; i++) {
+		for (k = 0; k < rf_nv; k++) {
+			if (k != v && f.t[i].e[k])
+				return -1;
+		}
+		c[f.t[i].e[v]] = f.t[i].c;
+		*contentp = rf_igcd(*contentp, f.t[i].c);
+	}
+	for (i = 0; i <= n; i++)
+		c[i] /= *contentp;
+	return n;
+}
+
+/*
+ * The greatest common divisor of two polynomials in atom "v" alone, calculated modulo a prime, and verified
+ * by dividing both by it. This avoids the huge numbers that Euclid's algorithm has in between.
+ *
+ * Return true with the result, false if it can't be done this way.
+ */
+static int
+rf_gcd_modular (rf_poly a, rf_poly b, int v, rf_poly *gp)
+{
+	static const rf_int	primes[] = { 2147483647LL, 2147483629LL, 2147483587LL };
+	rf_dense	x, y, g;
+	rf_int		az[RF_FACTOR_DEGREE+1], bz[RF_FACTOR_DEGREE+1], gz[RF_FACTOR_DEGREE+1], qz[RF_FACTOR_DEGREE+1];
+	rf_int		ca, cb, lc, content;
+	int		i, k, na, nb;
+
+	na = rf_to_dense(a, v, az, &ca);
+	nb = rf_to_dense(b, v, bz, &cb);
+	if (na < 0 || nb < 0)
+		return false;
+	lc = rf_igcd(az[na], bz[nb]);
+	for (k = 0; k < ARR_CNT(primes); k++) {
+		rf_p = primes[k];
+		if (az[na] % rf_p == 0 || bz[nb] % rf_p == 0)
+			continue;
+		x.n = na;
+		for (i = 0; i <= na; i++)
+			x.c[i] = (az[i] % rf_p + rf_p) % rf_p;
+		y.n = nb;
+		for (i = 0; i <= nb; i++)
+			y.c[i] = (bz[i] % rf_p + rf_p) % rf_p;
+		pm_trim(&x);
+		pm_trim(&y);
+		pm_gcd(&g, &x, &y);
+		if (g.n == 0) {			/* the degree is never lower than that of the true one */
+			*gp = rf_constant(rf_igcd(ca, cb));
+			return true;
+		}
+		for (i = 0, content = 0; i <= g.n; i++) {
+			gz[i] = g.c[i] * (lc % rf_p) % rf_p;
+			if (gz[i] > rf_p / 2)
+				gz[i] -= rf_p;
+			content = rf_igcd(content, gz[i]);
+		}
+		if (gz[g.n] < 0)
+			content = -content;
+		for (i = 0; i <= g.n; i++)
+			gz[i] /= content;
+		if (rf_divide_dense(az, na, gz, g.n, qz) && rf_divide_dense(bz, nb, gz, g.n, qz)) {
+			*gp = rf_from_dense(gz, g.n, v, rf_igcd(ca, cb));
+			return true;
+		}
+	}
+	return false;
+}
+
+/*
+ * Factor a polynomial in atom "v" alone completely, which has no repeated factors and is not a multiple of v.
+ *
+ * Return the number of factors stored in out[], 1 if it is irreducible, or 0 if that is not known.
+ */
+static int
+rf_factor_univariate (rf_poly f, int v, rf_poly *out, int max_out)
+{
+	rf_dense	*factors;
+	rf_int		a[RF_FACTOR_DEGREE+1], content;
+	int		i, k, n;
+
+	n = rf_to_dense(f, v, a, &content);
+	if (n < 2)
+		return 0;
+	factors = (rf_dense *) rf_alloc(RF_FACTOR_DEGREE * sizeof(rf_dense));
+	k = rf_factor_dense(a, n, factors, min(max_out, RF_FACTOR_DEGREE));
+	for (i = 0; i < k; i++)
+		out[i] = rf_from_dense(factors[i].c, factors[i].n, v, 1);
+	return k;
+}
+
 static rf_poly rf_gcd(rf_poly a, rf_poly b);
 
 /*
@@ -2730,6 +3276,8 @@ rf_gcd (rf_poly a, rf_poly b)
 		return rf_gcd(a, rf_content(b, v));
 	if (rf_degree(b, v) == 0)
 		return rf_gcd(rf_content(a, v), b);
+	if (rf_gcd_modular(a, b, v, &t))
+		return t;
 	ca = rf_content(a, v);
 	cb = rf_content(b, v);
 	c = rf_gcd(ca, cb);
@@ -3208,7 +3756,8 @@ rf_put_cubic_root (token_type *equation, int *np, rf_cubic *cp, int k)
 
 /*
  * Split the numerator of the expression in p[] into factors with variable "v", if it is a rational function of v:
- * v itself, if it is a root, the factors without repeated ones, and a linear factor for each rational root.
+ * v itself, if it is a root, and the factors without repeated ones. Of these, a polynomial with numbers as coefficients
+ * is factored completely, or if they are too large for that, has a linear factor for each rational root split off.
  * Instead of a cubic factor, its roots are used, as v-root.
  * Each is stored in an equation space of its own, with 0 on the right side.
  *
@@ -3250,9 +3799,14 @@ polynomial_factors (token_type *p, int n, long v, int *ens, int max_factors)
 		for (i = 0; i < n_sqf; i++) {
 			for (k = 0; k < rf_nv && (k == kv || rf_degree(sqf[i], k) <= 0); k++)
 				;
-			if (k >= rf_nv && n_out < max_factors && (j = rf_rational_roots(sqf[i], kv, &out[n_out], max_factors - n_out)) > 0) {
-				n_out += j;
-				continue;
+			if (k >= rf_nv && n_out < max_factors) {	/* numbers only */
+				j = rf_factor_univariate(sqf[i], kv, &out[n_out], max_factors - n_out);
+				if (j == 0)
+					j = rf_rational_roots(sqf[i], kv, &out[n_out], max_factors - n_out);
+				if (j > 1) {
+					n_out += j;
+					continue;
+				}
 			}
 			if (n_out >= max_factors)
 				return 0;
