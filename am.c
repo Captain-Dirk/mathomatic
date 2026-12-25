@@ -292,6 +292,7 @@ free_mem(void)
 	free(tlhs);
 	free(trhs);
 	scratch = tes = tlhs = trhs = NULL;	/* so that init_mem() and free_mem() can be called again */
+	free_rational();
 
 	for (i = 0; i < N_EQUATIONS; i++) {
 		if (lhs[i]) {

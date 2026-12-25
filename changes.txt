@@ -617,3 +617,14 @@ CHANGES MADE TO MATHOMATIC 17.0.1 TO BRING IT UP TO VERSION 18.0.0:
            position.
 
 Mathomatic version 18.0.0.
+
+CHANGES MADE TO MATHOMATIC 18.0.0 TO BRING IT UP TO VERSION 18.1.0:
+
+12/25/26 - Polynomial equations that are not solved otherwise are split into
+           factors: those without repeated factors, and a linear factor for
+           each rational root. Each is solved by itself, like the cubic
+           x^3-6*x^2+11*x-6 = 0. The library returns all roots, or none if a
+           factor can't be solved, the program only one of them, with a
+           warning.
+
+Mathomatic version 18.1.0.

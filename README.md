@@ -3,7 +3,7 @@
 **A small, portable computer algebra system in plain C — and the rare one
 that hands you its solutions as compilable C code.**
 
-> **This is version 18.0.0. The call interface of its library is totally
+> **This is version 18.1.0. The call interface of its library is totally
 > incompatible with version 17 and everything before it.** No function of the
 > old interface is left: programs written for `matho_process()` neither compile
 > nor run with it and [have to be rewritten](#coming-from-version-17). Version 17

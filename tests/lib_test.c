@@ -513,6 +513,11 @@ main(void)
 	expect("Y=2^X-2^-X", "X", "asinh(Y/2)/ln(2)");
 	expect("Y=ln(e)*X", "Y", "X");
 	expect("asinh(X)=asinh(2*X)", "X", "0");
+	expect("X^3-6*X^2+11*X-6=0", "X", "3; 2; 1");
+	expect("X^4-10*X^3+35*X^2-50*X+24=Y-Y", "X", "4; 3; 2; 1");
+	expect("X^3-(2*A-1)*X^2+(A^2-2*A)*X+A^2=0", "X", "A; -1");
+	expect("6*X^3-7*X^2-X+2=0", "X", "2/3; 1; -1/2");
+	expect_status("(X-1)*(X^3-2*X-5)=0", "X", MATHO_UNSOLVED);
 	expect_status("X-(X^2+1)^(1/2)=(4*X^2+1)^(1/2)", "X", MATHO_NO_SOLUTION);
 	expect("Y=exp(asinh(X))", "Y", "e^asinh(X)");
 	expect("Y=3*sinh(-asinh(X))+A", "Y", "A - (3*X)");

@@ -81,7 +81,8 @@ static int start_samples(sampler_type *s, int en, int n_fixed);
 static int next_sample(sampler_type *s);
 static int test_root(int en, approx_type root, var_value_type *values, int n_values);
 
-#define	SOLVE_METHODS	8	/* number of ways to solve an equation if the normal one fails */
+#define	SOLVE_METHODS	9	/* number of ways to solve an equation if the normal one fails */
+#define	MAX_FACTORS	16	/* maximum number of factors of a polynomial */
 #define	METHOD_WORK	2000000	/* effort limit of each in the library, those that work rarely need a tenth of that */
 
 #define	ONLY_ZERO	3	/* return value of solve_recurse(), if 0 is the only possible solution, but not checked yet */
@@ -1835,6 +1836,52 @@ solve_product (long v, token_type *leftp, int *leftnp, token_type *rightp, int *
 }
 
 /*
+ * Split a polynomial equation into factors, see polynomial_factors(), and solve each like solve_product().
+ * For the return value see solve_sub(), 0 if there are no factors.
+ */
+static int
+solve_factors (long v, token_type *leftp, int *leftnp, token_type *rightp, int *rightnp)
+{
+	int	ens[MAX_FACTORS];
+	int	i, n, en, rv, failed = false, old_n = n_other_solutions;
+
+	en = next_espace();
+	n_lhs[en] = n_rhs[en] = 0;
+	put_expression(lhs[en], &n_lhs[en], leftp, *leftnp, 2);
+	put_operator(lhs[en], &n_lhs[en], MINUS, 1);
+	put_expression(lhs[en], &n_lhs[en], rightp, *rightnp, 2);
+	n = polynomial_factors(lhs[en], n_lhs[en], v, ens, ARR_CNT(ens));
+	n_lhs[en] = 0;
+	if (n == 0)
+		return false;
+	debug_string(1, _("Solving each factor of the polynomial."));
+	for (i = 0; i < n; i++) {
+		if (!failed) {
+			rv = add_solution(v, lhs[ens[i]], n_lhs[ens[i]], NULL);
+#if	LIBRARY
+			failed = (rv == 0 || rv == -1);	/* all roots or none */
+#endif
+		}
+		n_lhs[ens[i]] = n_rhs[ens[i]] = 0;
+	}
+	if (failed || n_other_solutions <= old_n) {
+		free_solutions(old_n);
+		return false;
+	}
+	n = other_solutions[--n_other_solutions];
+	blt(leftp, lhs[n], n_lhs[n] * sizeof(token_type));
+	*leftnp = n_lhs[n];
+	blt(rightp, rhs[n], n_rhs[n] * sizeof(token_type));
+	*rightnp = n_rhs[n];
+	n_lhs[n] = n_rhs[n] = 0;
+#if	!LIBRARY
+	free_solutions(old_n);
+	warning(_("The equation is a polynomial, other solutions where another factor is zero were removed."));
+#endif
+	return true;
+}
+
+/*
  * Return true if there is V_SINE or V_COSINE in this part of an expression.
  */
 static int
@@ -2070,6 +2117,8 @@ solve_by_method (int method, long v, token_type *leftp, int *leftnp, token_type 
 	want.kind = VARIABLE;
 	want.token.variable = V_SUBST;
 	switch (method) {
+	case 9:
+		return solve_factors(v, leftp, leftnp, rightp, rightnp);
 	case 1:
 /* There is no product in y = f(x), so don't waste time with it: */
 		if ((!found_var(leftp, *leftnp, v) && !is_zero(leftp, *leftnp))
