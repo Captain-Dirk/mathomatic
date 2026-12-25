@@ -670,7 +670,9 @@ negative_constant (token_type *p1, int n, int i)
 static int
 logarithm_operand (token_type *p1, int n, int i, int level)
 {
-	for (i |= 1; i < n && p1[i].level >= level; i += 2)
+	if (p1[i].kind != OPERATOR)		/* not the same as odd, if a line starts with an operator */
+		i++;
+	for (; i < n && p1[i].level >= level; i += 2)
 		;
 	if (i >= n || p1[i].level != level - 1 || !IS_FUNCTION(p1[i].token.operatr))
 		return 0;
@@ -1855,7 +1857,7 @@ flist_recurse (
 
 	if (string)
 		current_len = strlen(string);
-	if (n > 1 && min_level(p1, n) == cur_level && *function_name(p1, n, 0, cur_level))
+	if (n > 1 && p1[0].kind != OPERATOR && min_level(p1, n) == cur_level && *function_name(p1, n, 0, cur_level))
 		cur_level--;		/* needs parentheses around all */
 	start_level = cur_level;
 	*highp = line;

@@ -54,6 +54,8 @@ check "sign of u*(-u)^.5" 'y = -1*((b - a)^(1/2))' \
 check "root of a power of a negated product" 'y = x^(9/2)' \
 	"`line 'y = (-((-x)^3))^1.5' 'simplify'`"
 
+check "two-line fractions in a sum that is too wide for the screen" ' + (x*((7*b) + (5*ln(1 + a))))' \
+	"`printf '%s\\n' 'y = b*x + (2*b+5*a+1)/(2*a+b+2) + 14*a*x*b*z + 5*b*(5*a+2) + x*(7*b+5*ln(1+a))' | "$MATHO" -q -c 2>&1 | grep ln`"
 nested=`awk 'BEGIN { for (i = 0; i < 90; i++) printf "(1+x*"; printf "x"; for (i = 0; i < 90; i++) printf ")" }'`
 check "compare 90 nested parentheses" 'is equal to z' \
 	"`line "y = $nested" "z = $nested" 'compare 1 2'`"
