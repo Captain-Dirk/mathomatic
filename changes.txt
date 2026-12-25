@@ -642,3 +642,11 @@ CHANGES MADE TO MATHOMATIC 18.1.0 TO BRING IT UP TO THE NEXT VERSION:
            three, like x^3-2*x-5 = 0 or x^3+x = y. If it depends on other
            variables which of the two applies, the cubic is not solved, so
            that no roots are missing.
+
+           If the variable is only raised to constant fractions, like in
+           x+x^(1/3) = 2, it is solved as a polynomial in a root of it.
+
+           Symbolic Math Library:
+           No roots are lost where a factor is 0 that both sides were divided
+           by, when a root was isolated, like x = 1 of
+           7-5*x^(1/2)-7*x+5*x^(3/2) = 0.

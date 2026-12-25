@@ -525,6 +525,10 @@ main(void)
 	expect("(X-1)*(X^3-2*X-5)=0", "X", "(((5/2) + ((643/108)^(1/2)))^(1/3)) + (((5/2) - ((643/108)^(1/2)))^(1/3)); 1");
 	expect("X^3+X=Y", "X", "(((Y/2) + (((Y^2/4) + (1/27))^(1/2)))^(1/3)) + (((Y/2) - (((Y^2/4) + (1/27))^(1/2)))^(1/3))");
 	expect("X^3-3*X+1=0", "X", "2*cos(4*pi/9); 2*cos(2*pi/9); 2*cos(10*pi/9)");
+	expect("X+X^(1/3)=2", "X", "1");
+	expect("X-5*X^(1/2)+6=0", "X", "9; 4");
+	expect("7-5*X^(1/2)-7*X+5*X^(3/2)=0", "X", "49/25; 1");
+	expect("98-98*X^(1/2)-2*X+2*X^(3/2)=0", "X", "1; 49");
 	expect_status("X^3+A*X+1=0", "X", MATHO_UNSOLVED);	/* one real root or three, depending on A */
 	expect_status("X-(X^2+1)^(1/2)=(4*X^2+1)^(1/2)", "X", MATHO_NO_SOLUTION);
 	expect("Y=exp(asinh(X))", "Y", "e^asinh(X)");

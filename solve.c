@@ -72,6 +72,7 @@ enum {
 static int is_zero(token_type *p, int n);
 static int solve_recurse(token_type *wantp, int wantn, token_type *leftp, int *leftnp, token_type *rightp, int *rightnp);
 static int increase(double d, long v);
+static void solve_divisor(long v, int en);
 static int poly_solve(long v);
 static int g_of_f(int op, token_type *operandp, token_type *side1p, int *side1np, token_type *side2p, int *side2np);
 static int flip(token_type *side1p, int *side1np, token_type *side2p, int *side2np);
@@ -91,6 +92,8 @@ static int	repeat_count;
 static int	prev_n1, prev_n2;
 static long	solve_variable;		/* what solve_recurse() solves for, 0 if that is no variable */
 static int	lost_factor;		/* true if increase() removed a factor with the solve variable from a product that is 0 */
+static int	divisors[16];		/* equation spaces with the factors with the solve variable that increase() divided by, */
+static int	n_divisors;		/* so that the roots where they are 0 can be tried */
 
 static int	last_int_var = 0;
 
@@ -218,7 +221,9 @@ solve_ways (token_type *wantp, int wantn, token_type *leftp, int *leftnp, token_
 	token_type	*saved;		/* copy of the equation */
 	jmp_buf		save_save;
 	volatile int	method;		/* 0 is the normal way, for the others see solve_by_method() */
-	int		i;
+	const int	old_divisors = n_divisors;
+	int		divided[ARR_CNT(divisors)];
+	int		i, j, n;
 	int		rv = 0;
 
 	saved = (token_type *) malloc((n_left + n_right + 1) * sizeof(token_type));
@@ -265,6 +270,14 @@ solve_ways (token_type *wantp, int wantn, token_type *leftp, int *leftnp, token_
 	}
 	blt(jmp_save, save_save, sizeof(jmp_save));
 	free(saved);
+	n = n_divisors - old_divisors;		/* those of the normal way, if it worked */
+	blt(divided, &divisors[old_divisors], n * sizeof(divided[0]));
+	n_divisors = old_divisors;
+	for (j = 0; j < n; j++) {
+		if (i == 0 && rv > 0 && method == 0)
+			solve_divisor(wantp->token.variable, divided[j]);
+		n_lhs[divided[j]] = n_rhs[divided[j]] = 0;
+	}
 	if (i != 0) {
 		longjmp(jmp_save, i);
 	}
@@ -836,7 +849,7 @@ fin1:
 static int
 increase (double d, long v)
 {
-	int		flag, foundp, found2;
+	int		i, flag, foundp, found2;
 	int		len1, len2;
 	int		op;
 	token_type	*b1, *p1, *p2;
@@ -948,11 +961,20 @@ isolate:
 			break;
 		}
 	}
-	if (op == TIMES && v && is_zero(trhs, n_trhs)) {
+	if (op == TIMES && v && (b1 == tlhs || (b1 - 1)->token.operatr == TIMES)) {	/* both sides are divided by it */
 		for (p2 = b1 + 1; p2 < ep && p2->level > 1; p2++)
 			;
-		if (found_var(b1, p2 - b1, v))
-			lost_factor = true;
+		if (found_var(b1, p2 - b1, v)) {
+			lost_factor |= is_zero(trhs, n_trhs);
+#if	LIBRARY
+			if (n_divisors < ARR_CNT(divisors)) {
+				i = divisors[n_divisors++] = next_espace();
+				n_lhs[i] = n_rhs[i] = 0;
+				put_expression(lhs[i], &n_lhs[i], b1, p2 - b1, 1);
+				put_constant(rhs[i], &n_rhs[i], 0.0, 1);
+			}
+#endif
+		}
 	}
 	if (!g_of_f(op, b1, tlhs, &n_tlhs, trhs, &n_trhs))
 		return false;
@@ -1777,6 +1799,15 @@ add_solution (long v, token_type *p, int n, short_type *angle)
 }
 
 /*
+ * Try the roots of a factor that both sides were divided by, which is in equation space "en", see increase().
+ */
+static void
+solve_divisor (long v, int en)
+{
+	add_solution(v, lhs[en], n_lhs[en], NULL);
+}
+
+/*
  * Return true if an expression is the constant 0.
  */
 static int
@@ -1927,24 +1958,79 @@ solve_product (long v, token_type *leftp, int *leftnp, token_type *rightp, int *
 }
 
 /*
+ * If variable "v" is only raised to constant fractions in an expression, like in x+x^(1/3), replace it with V_SUBST^l,
+ * where l is the least common denominator, so that it is a polynomial in V_SUBST, which stands for v^(1/l).
+ *
+ * Return l, 1 if there is nothing to replace, 0 if v is used in other ways too.
+ */
+static int
+substitute_roots (long v, token_type *p, int *np)
+{
+	double	numerator, denominator;
+	int	i, n, l = 1;
+
+	if (found_var(p, *np, V_SUBST))
+		return 0;
+	for (i = 0; i < *np; i += 2) {
+		if (p[i].kind != VARIABLE || p[i].token.variable != v)
+			continue;
+		if (i + 2 < *np && p[i+1].level == p[i].level && p[i+1].token.operatr == POWER) {
+			if (p[i+2].level != p[i].level || p[i+2].kind != CONSTANT
+			    || !f_to_fraction(p[i+2].token.constant, &numerator, &denominator) || denominator > 12.0)
+				return 0;
+			l = (int) (l * denominator / gcd((double) l, denominator));
+		}
+	}
+	if (l == 1)
+		return 1;
+	for (i = *np - 1; i >= 0; i--) {
+		if (p[i].kind != VARIABLE || p[i].token.variable != v)
+			continue;
+		if (i + 2 < *np && p[i+1].level == p[i].level && p[i+1].token.operatr == POWER) {
+			p[i].token.variable = V_SUBST;
+			p[i+2].token.constant = my_round(p[i+2].token.constant * l);
+		} else {
+			n = 0;
+			put_variable(scratch, &n, V_SUBST, 1);
+			put_operation(scratch, &n, POWER, (double) l, 1);
+			replace_part(p, np, i, i + 1, n);
+		}
+	}
+	return l;
+}
+
+/*
  * Split a polynomial equation into factors, see polynomial_factors(), and solve each like solve_product().
  * For the return value see solve_sub(), 0 if there are no factors.
  */
 static int
 solve_factors (long v, token_type *leftp, int *leftnp, token_type *rightp, int *rightnp)
 {
-	int	ens[MAX_FACTORS];
-	int	i, n, en, rv, failed = false, old_n = n_other_solutions;
+	token_type	root[3];
+	int		ens[MAX_FACTORS];
+	int		i, n, l, en, rv, failed = false, old_n = n_other_solutions;
 
 	en = next_espace();
 	n_lhs[en] = n_rhs[en] = 0;
 	put_expression(lhs[en], &n_lhs[en], leftp, *leftnp, 2);
 	put_operator(lhs[en], &n_lhs[en], MINUS, 1);
 	put_expression(lhs[en], &n_lhs[en], rightp, *rightnp, 2);
-	n = polynomial_factors(lhs[en], n_lhs[en], v, ens, ARR_CNT(ens));
+	l = substitute_roots(v, lhs[en], &n_lhs[en]);
+	n = l ? polynomial_factors(lhs[en], n_lhs[en], (l > 1) ? V_SUBST : v, ens, ARR_CNT(ens)) : 0;
 	n_lhs[en] = 0;
 	if (n == 0)
 		return false;
+	if (l > 1) {			/* V_SUBST is v^(1/l) */
+		root[0].level = root[1].level = root[2].level = 1;
+		root[0].kind = VARIABLE;
+		root[0].token.variable = v;
+		root[1].kind = OPERATOR;
+		root[1].token.operatr = POWER;
+		root[2].kind = CONSTANT;
+		root[2].token.constant = 1.0 / l;
+		for (i = 0; i < n; i++)
+			subst_var_with_exp(lhs[ens[i]], &n_lhs[ens[i]], root, 3, V_SUBST);
+	}
 	debug_string(1, _("Solving each factor of the polynomial."));
 	for (i = 0; i < n; i++) {
 		if (!failed) {
