@@ -197,6 +197,7 @@ test_normal_distribution(void)
 	expect_value("Y=normpdf(2*X)", "Y", x, 0.24197072451914337);
 	x[1] = -1.0e9;
 	expect_value("Y=asinh(X)", "Y", x, -21.416413017506354);
+	expect_value("Y=exp(asinh(X))", "Y", x, 5.0e-10);
 	expect_value("Y=ln(-X)+asinh(X)", "Y", x, -0.6931471805599453);
 	x[0] = -1.0e9;
 	expect_value("Y=sinh(X)", "X", x, -21.416413017506354);
@@ -512,6 +513,13 @@ main(void)
 	expect("Y=2^X-2^-X", "X", "asinh(Y/2)/ln(2)");
 	expect("Y=ln(e)*X", "Y", "X");
 	expect("asinh(X)=asinh(2*X)", "X", "0");
+	expect_status("X-(X^2+1)^(1/2)=(4*X^2+1)^(1/2)", "X", MATHO_NO_SOLUTION);
+	expect("Y=exp(asinh(X))", "Y", "e^asinh(X)");
+	expect("Y=3*sinh(-asinh(X))+A", "Y", "A - (3*X)");
+	expect("Y=X+exp(asinh(X))", "X", "((2*Y) - ((Y^2 + 3)^(1/2)))/3");
+	expect("Y=(A+B+C)*(D+E+F)*exp(X)-(G+H+I)*(K+L+M)*(N+O+P)*exp(-X)", "X",
+	    "ln((((Y^2 + (4*(N + O + P)*(K + L + M)*(G + H + I)*(D + E + F)*(A + B + C)))^(1/2)) + Y)/(2*(D + E + F)*(A + B + C))); "
+	    "ln((Y - ((Y^2 + (4*(N + O + P)*(K + L + M)*(G + H + I)*(D + E + F)*(A + B + C)))^(1/2)))/(2*(D + E + F)*(A + B + C)))");
 	expect("(X^2+1)^(1/2)-X=(4*X^2+1)^(1/2)", "X", "0");
 	expect("Y=asinh(X)", "X", "(e^Y - (1/e^Y))/2");
 	expect("Y=sinh(asinh(X))+asinh(sinh(2*X))", "Y", "3*X");

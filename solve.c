@@ -84,6 +84,8 @@ static int test_root(int en, approx_type root, var_value_type *values, int n_val
 #define	SOLVE_METHODS	8	/* number of ways to solve an equation if the normal one fails */
 #define	METHOD_WORK	2000000	/* effort limit of each in the library, those that work rarely need a tenth of that */
 
+#define	ONLY_ZERO	3	/* return value of solve_recurse(), if 0 is the only possible solution, but not checked yet */
+
 static int	repeat_count;
 static int	prev_n1, prev_n2;
 static long	solve_variable;		/* what solve_recurse() solves for, 0 if that is no variable */
@@ -186,6 +188,24 @@ solve_sub (
 }
 
 /*
+ * Return false if 0 for variable "v" certainly isn't a solution of the equation in p[], the left and then the right side.
+ *
+ * Global tlhs[] is wiped out.
+ */
+static int
+zero_solves (token_type *p, int n_left, int n_right, long v)
+{
+	n_tlhs = 0;
+	put_expression(tlhs, &n_tlhs, p, n_left, 2);
+	put_operator(tlhs, &n_tlhs, MINUS, 1);
+	put_expression(tlhs, &n_tlhs, &p[n_left], n_right, 2);
+	subst_var_with_exp(tlhs, &n_tlhs, &zero_token, 1, v);
+	approximate_roots = true;		/* the caller restores it */
+	simp_loop(tlhs, &n_tlhs);
+	return (n_tlhs > 1 || tlhs[0].kind != CONSTANT || fabs(tlhs[0].token.constant) <= epsilon);
+}
+
+/*
  * The same with a limited number of extra ways to solve, see solve_by_method().
  */
 int
@@ -218,6 +238,13 @@ solve_ways (token_type *wantp, int wantn, token_type *leftp, int *leftnp, token_
 				rv = solve_by_method(method, wantp->token.variable, leftp, leftnp, rightp, rightnp);
 			else
 				rv = solve_recurse(wantp, wantn, leftp, leftnp, rightp, rightnp);
+			if (rv == ONLY_ZERO) {
+				rv = true;
+				if (!zero_solves(saved, n_left, n_right, wantp->token.variable)) {
+					error(_("There are no possible values for the solve variable."));
+					rv = -2;
+				}
+			}
 		} else if (method && (i != 13 || (work_limit != limit && work_done > work_limit))) {
 			rv = i = 0;		/* it was only a try */
 		}
@@ -624,7 +651,7 @@ zero_simp:
 						*leftnp = *rightnp = 0;
 						put_variable(leftp, leftnp, v, 1);
 						put_constant(rightp, rightnp, 0.0, 1);
-						return true;
+						return ONLY_ZERO;
 					}
 					if (found) {
 						error(_("This equation is independent of the solve variable."));
@@ -1076,6 +1103,7 @@ use_asinh (short_type *kernel, token_type *leftp, int *leftnp, token_type *right
 	if (sign == 0)
 		return false;
 	en = next_espace();
+	n_lhs[en] = 0;				/* nothing below needs another one */
 	p = lhs[en];
 	n = 0;
 	put_constant(p, &n, -1.0, 1);
@@ -1095,7 +1123,6 @@ use_asinh (short_type *kernel, token_type *leftp, int *leftnp, token_type *right
 		put_expression(t.p, &t.n, &p[loc], n - loc, 2);
 		put_operation(t.p, &t.n, TIMES, i, 1);
 	}
-	n_lhs[en] = 0;
 	if (t.n == 0)
 		return false;
 	*leftnp = 0;				/* the kernel is b, the power operator, and x */
@@ -1119,6 +1146,30 @@ use_asinh (short_type *kernel, token_type *leftp, int *leftnp, token_type *right
 	put_expression(rightp, rightnp, kernel->p, i, 3);
 	put_operation(rightp, rightnp, LOGARITHM, 1.0, 2);
 	return true;
+}
+
+/*
+ * The same, but errors and too much effort only mean that it didn't work: the equation is solved already.
+ */
+static int
+try_asinh (short_type *kernel, token_type *leftp, int *leftnp, token_type *rightp, int *rightnp)
+{
+	const unsigned long	limit = work_limit;
+	jmp_buf			save_save;
+	int			i, rv = false;
+
+	blt(save_save, jmp_save, sizeof(jmp_save));
+	if (limit == 0 || work_done + METHOD_WORK / 10 < limit)
+		work_limit = work_done + METHOD_WORK / 10;
+	if ((i = setjmp(jmp_save)) == 0)
+		rv = use_asinh(kernel, leftp, leftnp, rightp, rightnp);
+	i = (i == 13 && work_done <= work_limit);	/* aborted */
+	work_limit = limit;
+	partial_flag = true;
+	blt(jmp_save, save_save, sizeof(jmp_save));
+	if (i)
+		longjmp(jmp_save, 13);
+	return rv;
 }
 
 /*
@@ -1302,12 +1353,13 @@ combine_logarithms (long v, token_type *leftp, int *leftnp, token_type *rightp, 
 	put_constant(trhs, &n_trhs, 0.0, 3);
 	n_logs = 0;
 	for (i = 0; i < n; i++) {
-		if (logs[i]) {			/* e^ln(x) and e^asinh(x) are simplified to x and x+(x^2+1)^.5 */
+		if (logs[i]) {
 			get_operands(leftp, *leftnp, logs[i], &start, &end);
 			put_operator(tlhs, &n_tlhs, TIMES, 1);
-			put_variable(tlhs, &n_tlhs, V_E, 3);
-			put_operator(tlhs, &n_tlhs, POWER, 3);
-			put_expression(tlhs, &n_tlhs, &leftp[start], end - start, 4);
+			if (leftp[logs[i]].token.operatr == ARCSINH)
+				put_with_root(tlhs, &n_tlhs, &leftp[start], logs[i] - start, PLUS, 3);
+			else
+				put_expression(tlhs, &n_tlhs, &leftp[start], logs[i] - start, 4);
 			put_operation(tlhs, &n_tlhs, POWER, ratios[n_logs++], 2);
 		} else {
 			put_operator(trhs, &n_trhs, (terms[i].op == PLUS) ? MINUS : PLUS, 3);
@@ -2040,7 +2092,7 @@ solve_by_method (int method, long v, token_type *leftp, int *leftnp, token_type 
 		rv = solve_recurse(&want, 1, leftp, leftnp, rightp, rightnp);
 		if (rv <= 0)
 			return rv;
-		if (!use_asinh(&kernel, leftp, leftnp, rightp, rightnp)) {
+		if (!try_asinh(&kernel, leftp, leftnp, rightp, rightnp)) {
 			blt(leftp, kernel.p, kernel.n * sizeof(token_type));
 			*leftnp = kernel.n;
 		}
@@ -2050,7 +2102,9 @@ solve_by_method (int method, long v, token_type *leftp, int *leftnp, token_type 
 			return false;
 		break;
 	case 4:
-		if (!combine_logarithms(v, leftp, leftnp, rightp, rightnp))
+		i = expand_asinh(leftp, leftnp);
+		i |= expand_asinh(rightp, rightnp);
+		if (!i && !combine_logarithms(v, leftp, leftnp, rightp, rightnp))
 			return false;
 		break;
 	default:

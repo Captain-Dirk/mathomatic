@@ -265,6 +265,7 @@ void count_work(int n);
 void elim_loop(token_type *equation, int *np);
 int inverse_function(int op);
 int exponent_of_e(token_type *p, int start, int end, int *exponentp);
+int expand_asinh(token_type *equation, int *np);
 double function_value(int op, double d);
 void replace_part(token_type *equation, int *np, int start, int end, int n);
 void set_part(token_type *equation, int *np, int start, int end, double d);

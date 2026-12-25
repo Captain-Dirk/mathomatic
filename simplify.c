@@ -787,16 +787,117 @@ simp_function (token_type *equation, int *np)
 }
 
 /*
- * Simplify ln(e) to 1, ln(e^x) and e^ln(x) to x, and e^(k*ln(x)) to x^k.
- * With a constant k, e^(k*asinh(x)) becomes (x+(x^2+1)^.5)^k.
+ * If the operator at "i" is the one of e^x, find a function in x that can be simplified together with it:
+ * a logarithm that is not part of anything but a product, or an asinh() only times a constant.
  *
- * Return true if expression was modified.
+ * Return the location of the function and where its operand starts, and where x ends, otherwise 0.
+ */
+static int
+function_in_exponent (token_type *equation, int n, int i, int *startp, int *endp)
+{
+	part_type	factors[MAX_PARTS];
+	int		j, k, constants, end, level = equation[i].level;
+
+	if (equation[i].token.operatr != POWER || equation[i-1].kind != VARIABLE || equation[i-1].token.variable != V_E
+	    || (i > 1 && equation[i-2].level >= level))
+		return 0;
+	for (end = i + 1; end < n && equation[end].level > level; end++)
+		;
+	if (end < n && equation[end].level == level)
+		return 0;	/* something like e^x^y */
+	*endp = end;
+	n = split_parts(equation, i + 1, end, TIMES, DIVIDE, factors);
+	for (constants = k = 0; k < n; k++) {
+		constants += (factors[k].end == factors[k].start + 1 && equation[factors[k].start].kind == CONSTANT);
+	}
+	for (k = 0; k < n; k++) {
+		j = outer_operator(equation, factors[k].start, factors[k].end);
+		if (j && factors[k].op == TIMES && (equation[j].token.operatr == LOGARITHM
+		    || (equation[j].token.operatr == ARCSINH && constants == n - 1))) {
+			*startp = factors[k].start;
+			return j;
+		}
+	}
+	return 0;
+}
+
+/*
+ * Replace the e of e^x at "i" with what the function in x at "loc" is the logarithm of, and that function with 1.
+ */
+static void
+replace_e (token_type *equation, int *np, int i, int start, int loc)
+{
+	int	n = 0;
+
+	if (equation[loc].token.operatr == ARCSINH)
+		put_with_root(scratch, &n, &equation[start], loc - start, PLUS, 1);
+	else
+		put_expression(scratch, &n, &equation[start], loc - start, 1);
+	replace_part(equation, np, i - 1, i, n);
+	set_part(equation, np, start + n - 1, loc + 1 + n, 1.0);
+}
+
+/*
+ * Return true if something is divided by the operand of a power, which is at "i".
+ */
+static int
+is_divisor (token_type *equation, int i)
+{
+	return (i > 1 && equation[i-1].token.operatr == DIVIDE && equation[i-1].level == equation[i+1].level - 1);
+}
+
+/*
+ * Return true if there are both e^x and 1/e^x with an asinh() in x, like in sinh(asinh(y)).
+ */
+static int
+has_asinh_pair (token_type *equation, int n)
+{
+	int	i, j, k, start, end, end2, diff_sign;
+
+	for (i = 3; i < n; i += 2) {
+		k = function_in_exponent(equation, n, i, &start, &end);
+		if (k == 0 || equation[k].token.operatr != ARCSINH)
+			continue;
+		for (j = 1; j < i; j += 2) {
+			k = function_in_exponent(equation, n, j, &start, &end2);
+			if (k && se_compare(&equation[i+1], end - (i + 1), &equation[j+1], end2 - (j + 1), &diff_sign)
+			    && (diff_sign != 0) == (is_divisor(equation, i - 1) == is_divisor(equation, j - 1)))
+				return true;
+		}
+	}
+	return false;
+}
+
+/*
+ * Convert all e^(k*asinh(x)) with a constant k to (x+(x^2+1)^.5)^k. This is inaccurate for large negative x.
+ *
+ * Return true if equation side was modified.
+ */
+int
+expand_asinh (token_type *equation, int *np)
+{
+	int	i, j, start, end, modified = false;
+
+	for (i = *np - 2; i > 0; i -= 2) {
+		j = function_in_exponent(equation, *np, i, &start, &end);
+		if (j && equation[j].token.operatr == ARCSINH) {
+			replace_e(equation, np, i, start, j);
+			modified = true;
+		}
+	}
+	return modified;
+}
+
+/*
+ * Simplify ln(e) to 1, ln(e^x) and e^ln(x) to x, and e^(k*ln(x)) to x^k.
+ * If there are both e^asinh(x) and 1/e^asinh(x), convert them, because the roots are likely to cancel.
+ *
+ * Return true if equation side was modified.
  */
 static int
 simp_log (token_type *equation, int *np)
 {
-	part_type	factors[MAX_PARTS];
-	int		i, j, k, n, constants, start, end, level;
+	int	i, j, start, end, level, found = false;
 
 	for (i = 1; i < *np; i += 2) {
 		level = equation[i].level;
@@ -822,40 +923,19 @@ simp_log (token_type *equation, int *np)
 			blt(&equation[start], &equation[start+2], (*np - (start + 2)) * sizeof(token_type));
 			*np -= 2;
 			return true;
+		case ARCSINH:
+			found = true;
+			break;
 		case POWER:
-			if (equation[i-1].kind != VARIABLE || equation[i-1].token.variable != V_E
-			    || (i > 1 && equation[i-2].level >= level))
-				continue;
-			for (end = i + 1; end < *np && equation[end].level > level; end++)
-				;
-			if (end < *np && equation[end].level == level)
-				continue;	/* something like e^x^y */
-/* Find a logarithm in the exponent that is not part of anything but a product, an asinh() only times a constant: */
-			n = split_parts(equation, i + 1, end, TIMES, DIVIDE, factors);
-			for (constants = k = 0; k < n; k++) {
-				constants += (factors[k].end == factors[k].start + 1 && equation[factors[k].start].kind == CONSTANT);
+			j = function_in_exponent(equation, *np, i, &start, &end);
+			if (j && equation[j].token.operatr == LOGARITHM) {
+				replace_e(equation, np, i, start, j);
+				return true;
 			}
-			for (k = 0; k < n; k++) {
-				start = factors[k].start;
-				j = outer_operator(equation, start, factors[k].end);
-				if (j && factors[k].op == TIMES && (equation[j].token.operatr == LOGARITHM
-				    || (equation[j].token.operatr == ARCSINH && constants == n - 1)))
-					break;
-			}
-			if (k >= n)
-				continue;
-/* The function is from start to j + 1. What it is the logarithm of replaces e, and 1 replaces the function. */
-			k = 0;
-			if (equation[j].token.operatr == ARCSINH)
-				put_with_root(scratch, &k, &equation[start], j - start, PLUS, 1);
-			else
-				put_expression(scratch, &k, &equation[start], j - start, 1);
-			replace_part(equation, np, i - 1, i, k);
-			set_part(equation, np, start + k - 1, j + 1 + k, 1.0);
-			return true;
+			break;
 		}
 	}
-	return false;
+	return (found && has_asinh_pair(equation, *np) && expand_asinh(equation, np));
 }
 
 /*
