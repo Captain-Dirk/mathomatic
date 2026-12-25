@@ -3078,9 +3078,138 @@ rf_square_free (rf_poly f, int v, rf_poly *out, int max_out)
 	return n;
 }
 
+typedef struct {		/* a cubic in v, as t^3+p*t+q with v = t-shift */
+	rf_frac	p, q, shift;
+	int	kinds;		/* 1 for Cardano's formula, 2 for the three roots with cosines, 4 for a cube root, 0 if not known */
+} rf_cubic;
+
+typedef struct {		/* a factor to solve, or a root of a cubic */
+	rf_poly		f;
+	rf_cubic	*cubic;
+	int		k;	/* which root: -1 Cardano's, 0 to 2 those with cosines, 3 the cube root */
+} rf_item;
+
+static rf_frac
+rf_frac_constant (rf_int num, rf_int den)
+{
+	return rf_reduce(rf_constant(num), rf_constant(den));
+}
+
+static rf_frac
+rf_frac_scale (rf_frac a, rf_int num, rf_int den)
+{
+	return rf_frac_mul(a, rf_frac_constant(num, den));
+}
+
+static int
+rf_frac_value (rf_frac f, double *dp)
+{
+	if (!rf_is_constant(f.num) || !rf_is_constant(f.den))
+		return false;
+	*dp = (f.num.n ? (double) f.num.t[0].c : 0.0) / (double) f.den.t[0].c;
+	return true;
+}
+
+/*
+ * The depressed form of the cubic f in v, and which formula gives its real roots.
+ * The sign of q^2/4+p^3/27 decides: one real root if it is positive, which it always is if p is, three if it is negative.
+ * If that depends on other variables, the formula is not used: the roots of the one that doesn't apply
+ * are not real, and the checks of the roots might not find the values where the other one does.
+ */
+static void
+rf_depress (rf_poly f, int v, rf_cubic *cp)
+{
+	rf_frac	a = rf_from_poly(rf_coefficient(f, v, 3)), b, c, d;
+	double	p, q;
+
+	b = rf_frac_divide(rf_from_poly(rf_coefficient(f, v, 2)), a);
+	c = rf_frac_divide(rf_from_poly(rf_coefficient(f, v, 1)), a);
+	d = rf_frac_divide(rf_from_poly(rf_coefficient(f, v, 0)), a);
+	cp->shift = rf_frac_scale(b, 1, 3);
+	cp->p = rf_frac_add(c, rf_frac_scale(rf_frac_mul(b, b), 1, 3), -1);
+	cp->q = rf_frac_add(rf_frac_add(rf_frac_scale(rf_frac_power(b, 3), 2, 27), rf_frac_scale(rf_frac_mul(b, c), 1, 3), -1), d, 1);
+	if (!rf_frac_value(cp->p, &p))
+		cp->kinds = 0;
+	else if (p == 0.0)
+		cp->kinds = 4;
+	else if (p > 0.0)
+		cp->kinds = 1;
+	else if (!rf_frac_value(cp->q, &q))
+		cp->kinds = 0;
+	else
+		cp->kinds = (q * q / 4.0 + p * p * p / 27.0 > 0.0) ? 1 : 2;
+}
+
+static void
+rf_put_frac (token_type *equation, int *np, rf_frac f, int level)
+{
+	if (rf_is_one(f.den)) {
+		rf_put_poly(equation, np, f.num, level);
+		return;
+	}
+	rf_put_poly(equation, np, f.num, level + 1);
+	put_operator(equation, np, DIVIDE, level);
+	rf_put_poly(equation, np, f.den, level + 1);
+}
+
+/*
+ * Append root k of a cubic at level 2:
+ * Cardano's (-q/2+(q^2/4+p^3/27)^(1/2))^(1/3) + (-q/2-(q^2/4+p^3/27)^(1/2))^(1/3) - shift,
+ * 2*(-p/3)^(1/2)*cos(acos(3*q/(2*p)*(-3/p)^(1/2))/3 - 2*pi*k/3) - shift, or (-q)^(1/3) - shift.
+ */
+static void
+rf_put_cubic_root (token_type *equation, int *np, rf_cubic *cp, int k)
+{
+	rf_frac	s, r;
+	int	i;
+
+	if (k < 0) {
+		s = rf_frac_scale(cp->q, -1, 2);
+		r = rf_frac_add(rf_frac_scale(rf_frac_power(cp->q, 2), 1, 4), rf_frac_scale(rf_frac_power(cp->p, 3), 1, 27), 1);
+		for (i = 0; i < 2; i++) {
+			if (i)
+				put_operator(equation, np, PLUS, 2);
+			rf_put_frac(equation, np, s, 5);
+			put_operator(equation, np, i ? MINUS : PLUS, 4);
+			rf_put_frac(equation, np, r, 6);
+			put_operation(equation, np, POWER, 0.5, 5);
+			put_operator(equation, np, POWER, 3);
+			put_constant(equation, np, 1.0, 4);
+			put_operation(equation, np, DIVIDE, 3.0, 4);
+		}
+	} else if (k < 3) {
+		put_constant(equation, np, 2.0, 3);
+		put_operator(equation, np, TIMES, 3);
+		rf_put_frac(equation, np, rf_frac_scale(cp->p, -1, 3), 5);
+		put_operation(equation, np, POWER, 0.5, 4);
+		put_operator(equation, np, TIMES, 3);
+		rf_put_frac(equation, np, rf_frac_divide(rf_frac_scale(cp->q, 3, 2), cp->p), 9);
+		put_operator(equation, np, TIMES, 8);
+		rf_put_frac(equation, np, rf_frac_divide(rf_frac_constant(-3, 1), cp->p), 10);
+		put_operation(equation, np, POWER, 0.5, 9);
+		put_operation(equation, np, ARCCOSINE, 1.0, 7);
+		put_operation(equation, np, DIVIDE, 3.0, 6);
+		if (k > 0) {
+			put_operator(equation, np, MINUS, 5);
+			put_constant(equation, np, 2.0 * k / 3.0, 6);
+			put_operator(equation, np, TIMES, 6);
+			put_variable(equation, np, V_PI, 6);
+		}
+		put_operation(equation, np, COSINE, 1.0, 4);
+	} else {
+		rf_put_frac(equation, np, rf_frac_scale(cp->q, -1, 1), 4);
+		put_operator(equation, np, POWER, 3);
+		put_constant(equation, np, 1.0, 4);
+		put_operation(equation, np, DIVIDE, 3.0, 4);
+	}
+	put_operator(equation, np, MINUS, 2);
+	rf_put_frac(equation, np, cp->shift, 3);
+}
+
 /*
  * Split the numerator of the expression in p[] into factors with variable "v", if it is a rational function of v:
  * v itself, if it is a root, the factors without repeated ones, and a linear factor for each rational root.
+ * Instead of a cubic factor, its roots are used, as v-root.
  * Each is stored in an equation space of its own, with 0 on the right side.
  *
  * Return the number of factors, 0 if this is not possible or doesn't make the polynomial smaller.
@@ -3090,7 +3219,9 @@ polynomial_factors (token_type *p, int n, long v, int *ens, int max_factors)
 {
 	rf_poly	f, sqf[RF_ATOMS], *out;
 	rf_frac	r;
-	int	i, j, k, kv, d, n_sqf, n_out = 0, en;
+	rf_item	*items;
+	rf_cubic	*cubic;
+	int	i, j, k, kv, d, n_sqf, n_out = 0, n_items = 0, en;
 
 	if (!rf_start() || setjmp(rf_jmp) != 0)
 		return 0;
@@ -3128,14 +3259,42 @@ polynomial_factors (token_type *p, int n, long v, int *ens, int max_factors)
 			out[n_out++] = sqf[i];
 		}
 	}
-	if (n_out == 0 || (n_out == 1 && rf_degree(out[0], kv) == d))
+	if (n_out == 0 || (n_out == 1 && rf_degree(out[0], kv) == d && d != 3))
 		return 0;		/* no smaller polynomials */
+	items = (rf_item *) rf_alloc(max_factors * sizeof(rf_item));
 	for (i = 0; i < n_out; i++) {
+		if (rf_degree(out[i], kv) != 3) {
+			if (n_items >= max_factors)
+				return 0;
+			items[n_items].cubic = NULL;
+			items[n_items++].f = out[i];
+			continue;
+		}
+		cubic = (rf_cubic *) rf_alloc(sizeof(rf_cubic));
+		rf_depress(out[i], kv, cubic);
+		if (cubic->kinds == 0)
+			return 0;
+		for (k = -1; k <= 3; k++) {
+			if ((k < 0 && !(cubic->kinds & 1)) || (k >= 0 && k < 3 && !(cubic->kinds & 2)) || (k == 3 && cubic->kinds != 4))
+				continue;
+			if (n_items >= max_factors)
+				return 0;
+			items[n_items].cubic = cubic;
+			items[n_items++].k = k;
+		}
+	}
+	for (i = 0; i < n_items; i++) {
 		ens[i] = en = next_espace();
 		n_lhs[en] = n_rhs[en] = 0;
-		rf_put_poly(lhs[en], &n_lhs[en], out[i], 1);
+		if (items[i].cubic) {
+			put_variable(lhs[en], &n_lhs[en], v, 1);
+			put_operator(lhs[en], &n_lhs[en], MINUS, 1);
+			rf_put_cubic_root(lhs[en], &n_lhs[en], items[i].cubic, items[i].k);
+		} else {
+			rf_put_poly(lhs[en], &n_lhs[en], items[i].f, 1);
+		}
 		elim_loop(lhs[en], &n_lhs[en]);
 		put_constant(rhs[en], &n_rhs[en], 0.0, 1);
 	}
-	return n_out;
+	return n_items;
 }

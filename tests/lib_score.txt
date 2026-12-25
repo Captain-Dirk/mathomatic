@@ -6,3 +6,4 @@
 104 93 18 3000 2365 0 2 17.0.1, twice the effort for random relations, factoring counts too
 104 102 24 3000 2606 0 0 2 2 new interface: ln(), roots checked one by one, best of several attempts, twice the effort for random relations
 104 102 24 3000 2606 0 0 0 2 18.0.0, a rounding error at the root does not matter if the difference has a limit there
+104 102 24 3000 2609 0 0 0 2 18.1.0 plus logarithms split when solving and the cubic formula

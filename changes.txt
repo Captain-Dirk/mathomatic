@@ -636,3 +636,9 @@ CHANGES MADE TO MATHOMATIC 18.1.0 TO BRING IT UP TO THE NEXT VERSION:
            and ln(x^3) into 3*ln(x), so that y = b*ln(1/x)-3*ln(2*x) is
            solved. ln(a*x) and ln(x^2) are not split, because that would lose
            the roots with a negative x.
+
+           Cubic polynomials without rational roots are solved, with Cardano's
+           formula if there is one real root, or with cosines if there are
+           three, like x^3-2*x-5 = 0 or x^3+x = y. If it depends on other
+           variables which of the two applies, the cubic is not solved, so
+           that no roots are missing.
