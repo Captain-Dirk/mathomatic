@@ -658,11 +658,7 @@ CHANGES MADE TO MATHOMATIC 18.1.0 TO BRING IT UP TO VERSION 18.2.0:
            common divisor of polynomials in one variable is calculated modulo
            a prime too, which avoids the huge numbers of Euclid's algorithm.
 
-Mathomatic version 18.2.0.
-
-CHANGES MADE TO MATHOMATIC 18.2.0 TO BRING IT UP TO THE NEXT VERSION:
-
-12/25/26 - Simplifying first checks with exact arithmetic if an expression is
+           Simplifying first checks with exact arithmetic if an expression is
            0: as a fraction of polynomials in its variables, functions, and
            roots, where the powers of a root are replaced, like
            ((x+1)^(1/2))^2 with x+1. This finds what the transformations
@@ -675,7 +671,8 @@ CHANGES MADE TO MATHOMATIC 18.2.0 TO BRING IT UP TO THE NEXT VERSION:
 
            Symbolic Math Library:
            A root from a factor that both sides were divided by is only
-           returned if it holds wherever it is real. Since 18.2.0 such roots
-           could be returned, marked as conditional, if they fit at a few
+           returned if it holds wherever it is real, not if it fits at a few
            special points only.
+
+Mathomatic version 18.2.0.
 

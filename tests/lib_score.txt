@@ -6,5 +6,4 @@
 104 93 18 3000 2365 0 2 17.0.1, twice the effort for random relations, factoring counts too
 104 102 24 3000 2606 0 0 2 2 new interface: ln(), roots checked one by one, best of several attempts, twice the effort for random relations
 104 102 24 3000 2606 0 0 0 2 18.0.0, a rounding error at the root does not matter if the difference has a limit there
-104 102 24 3000 2609 0 0 0 2 18.2.0, logarithms split when solving, the cubic formula, complete factoring
-104 102 24 3000 2611 0 0 0 2 18.2.0 plus the exact zero test and the rule for a root that is in another one
+104 102 24 3000 2611 0 0 0 2 18.2.0, logarithms split when solving, the cubic formula, complete factoring, the exact zero test
