@@ -287,12 +287,7 @@ make_hyperbolic (token_type *equation, int *np, int level, int function, int sta
 		put_operation(equation, np, PLUS, 1.0, level + 3);
 		break;
 	case ACOSH_FUNCTION:		/* ln(x+(x^2-1)^.5) */
-		put_expression(equation, np, scratch, n, level + 3);
-		put_operator(equation, np, PLUS, level + 2);
-		put_expression(equation, np, scratch, n, level + 6);
-		put_operation(equation, np, POWER, 2.0, level + 5);
-		put_operation(equation, np, MINUS, 1.0, level + 4);
-		put_operation(equation, np, POWER, 0.5, level + 3);
+		put_with_root(equation, np, scratch, n, MINUS, level + 2);
 		put_operation(equation, np, LOGARITHM, 1.0, level + 1);
 		break;
 	case ATANH_FUNCTION:		/* ln((1+x)/(1-x))/2 */
@@ -310,12 +305,12 @@ make_hyperbolic (token_type *equation, int *np, int level, int function, int sta
 }
 
 /*
- * Convert the last part of an expression, which starts at "start", to the hyperbolic sine of it at level + 1.
+ * Replace an expression with its hyperbolic sine.
  */
 void
-make_sinh (token_type *equation, int *np, int level, int start)
+make_sinh (token_type *equation, int *np)
 {
-	make_hyperbolic(equation, np, level, SINH_FUNCTION, start);
+	make_hyperbolic(equation, np, 0, SINH_FUNCTION, 0);
 }
 
 /*

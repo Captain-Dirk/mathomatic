@@ -885,6 +885,20 @@ put_operation (token_type *equation, int *np, int op, double d, int level)
 }
 
 /*
+ * Append x+(x^2+1)^.5 at "level", or with MINUS as the operator x+(x^2-1)^.5: e to the power of asinh(x) and acosh(x).
+ */
+void
+put_with_root (token_type *equation, int *np, token_type *p, int n, int op, int level)
+{
+	put_expression(equation, np, p, n, level + 1);
+	put_operator(equation, np, PLUS, level);
+	put_expression(equation, np, p, n, level + 4);
+	put_operation(equation, np, POWER, 2.0, level + 3);
+	put_operation(equation, np, op, 1.0, level + 2);
+	put_operation(equation, np, POWER, 0.5, level + 1);
+}
+
+/*
  * Get the operands of the operator at "loc": the left one starts at "*startp", the right one ends before "*endp".
  *
  * Return false if there are more operators on the same level.

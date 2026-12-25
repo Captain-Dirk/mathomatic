@@ -69,6 +69,7 @@ enum {
 	ROOT_NOT_REAL = 3	/* the equation has no real value there */
 };
 
+static int is_zero(token_type *p, int n);
 static int solve_recurse(token_type *wantp, int wantn, token_type *leftp, int *leftnp, token_type *rightp, int *rightnp);
 static int increase(double d, long v);
 static int poly_solve(long v);
@@ -86,6 +87,7 @@ static int test_root(int en, approx_type root, var_value_type *values, int n_val
 static int	repeat_count;
 static int	prev_n1, prev_n2;
 static long	solve_variable;		/* what solve_recurse() solves for, 0 if that is no variable */
+static int	lost_factor;		/* true if increase() removed a factor with the solve variable from a product that is 0 */
 
 static int	last_int_var = 0;
 
@@ -269,6 +271,7 @@ solve_recurse (
 	int		zsolve;			/* true if we are solving for zero */
 	int		inc_count = 0;
 	int		zero_solved = false;
+	int		removed = false;	/* true if the solution 0 was removed */
 	double		numerator, denominator;
 	int		success = 1;
 
@@ -276,6 +279,8 @@ solve_recurse (
 	prev_n1 = 0;
 	prev_n2 = 0;
 	solve_variable = (wantn == 1 && wantp->kind == VARIABLE) ? wantp->token.variable : 0;
+	if (solve_variable)
+		lost_factor = false;
 	if (*leftnp <= 0 || *rightnp <= 0) {
 #if	!HELP
 		error(_("Solving requires an equation."));
@@ -613,6 +618,14 @@ zero_simp:
 							break;
 						}
 					}
+					if (lost_factor)
+						return false;	/* it might be 0 */
+					if (removed) {		/* the other factor is never 0, so this is the only solution */
+						*leftnp = *rightnp = 0;
+						put_variable(leftp, leftnp, v, 1);
+						put_constant(rightp, rightnp, 0.0, 1);
+						return true;
+					}
 					if (found) {
 						error(_("This equation is independent of the solve variable."));
 					} else {
@@ -698,6 +711,7 @@ zero_simp:
 					if (op == TIMES) {
 						qtries = 0;	/* might be quadratic after removing solution */
 						success = 2;
+						removed = (v != V_SUBST);	/* no power is 0 */
 						if (v != V_SUBST && v != V_SINE && v != V_COSINE) {
 #if	!SILENT
 							fprintf(gfp, _("Removing possible solution: \""));
@@ -760,6 +774,7 @@ zero_simp:
 				blt(rightp, trhs, n_trhs * sizeof(*rightp));
 				if (solve_recurse(&zero_token, 1, leftp, leftnp, rightp, rightnp) <= 0)
 					return false;
+				solve_variable = v;
 				if (zero_solved) {
 					qtries++;
 				}
@@ -905,6 +920,12 @@ isolate:
 			break;
 		}
 	}
+	if (op == TIMES && v && is_zero(trhs, n_trhs)) {
+		for (p2 = b1 + 1; p2 < ep && p2->level > 1; p2++)
+			;
+		if (found_var(b1, p2 - b1, v))
+			lost_factor = true;
+	}
 	if (!g_of_f(op, b1, tlhs, &n_tlhs, trhs, &n_trhs))
 		return false;
 end:
@@ -1044,7 +1065,7 @@ use_asinh (short_type *kernel, token_type *leftp, int *leftnp, token_type *right
 	short_type	right, t;
 	token_type	*p;
 	long		sign = 0;
-	int		i, en, n;
+	int		i, loc, en, n;
 
 	if (*rightnp > SHORT_SIZE / 2 || !set_aside(&right, rightp, *rightnp))
 		return false;
@@ -1063,26 +1084,16 @@ use_asinh (short_type *kernel, token_type *leftp, int *leftnp, token_type *right
 	put_operator(p, &n, TIMES, 1);
 	put_branch(p, &n, &right, sign, -1.0, 2);
 	expand_side(p, &n, true);
+	partial_flag = false;			/* also multiply out what was in the root, like (y-b)^2 */
+	uf_simp(p, &n);
+	partial_flag = true;
 	simpa_side(p, &n, true, false);
-	if (n > 1) {			/* what was in the root might have to be multiplied out, like (y-b)^2 */
-		partial_flag = false;
-		do {
-			uf_power(p, &n);
-			uf_repeat(p, &n);
-		} while (uf_tsimp(p, &n));
-		partial_flag = true;
-		simpa_side(p, &n, true, false);
-	}
 	t.n = 0;
 	if (n == 1 && p[0].kind == CONSTANT && p[0].token.constant == 1.0) {
 		put_constant(t.p, &t.n, 0.0, 1);
-	} else if (n > 2 && n <= SHORT_SIZE) {		/* e^t or 1/e^t */
-		i = (p[0].kind == CONSTANT && p[0].token.constant == 1.0 && p[1].token.operatr == DIVIDE) ? 2 : 0;
-		if (p[i].kind == VARIABLE && p[i].token.variable == V_E && outer_operator(p, i, n) == i + 1
-		    && p[i+1].token.operatr == POWER && (i == 0 || p[1].level < p[3].level)) {
-			put_expression(t.p, &t.n, &p[i+2], n - (i + 2), 2);
-			put_operation(t.p, &t.n, TIMES, i ? -1.0 : 1.0, 1);
-		}
+	} else if (n <= SHORT_SIZE && (i = exponent_of_e(p, 0, n, &loc)) != 0) {	/* e^t or 1/e^t */
+		put_expression(t.p, &t.n, &p[loc], n - loc, 2);
+		put_operation(t.p, &t.n, TIMES, i, 1);
 	}
 	n_lhs[en] = 0;
 	if (t.n == 0)
@@ -1219,11 +1230,9 @@ take_logarithms (long v, token_type *leftp, int *leftnp, token_type *rightp, int
 				return false;
 			put_operator(tlhs, &n_tlhs, inverse ? MINUS : PLUS, 1);
 			put_expression(tlhs, &n_tlhs, &leftp[loc+1], fp->end - (loc + 1), 4);
-			if (loc != fp->start + 1 || leftp[fp->start].kind != VARIABLE || leftp[fp->start].token.variable != V_E) {
-				put_operator(tlhs, &n_tlhs, TIMES, 2);
-				put_expression(tlhs, &n_tlhs, &leftp[fp->start], loc - fp->start, 4);
-				put_operation(tlhs, &n_tlhs, LOGARITHM, 1.0, 3);
-			}
+			put_operator(tlhs, &n_tlhs, TIMES, 2);
+			put_expression(tlhs, &n_tlhs, &leftp[fp->start], loc - fp->start, 4);
+			put_operation(tlhs, &n_tlhs, LOGARITHM, 1.0, 3);
 			found = true;
 		}
 	}
@@ -1235,30 +1244,6 @@ take_logarithms (long v, token_type *leftp, int *leftnp, token_type *rightp, int
 	blt(rightp, trhs, n_trhs * sizeof(token_type));
 	*rightnp = n_trhs;
 	return true;
-}
-
-/*
- * Replace all asinh(x) that have variable "v" in them with ln(x+(x^2+1)^.5), so that they can be combined with other logarithms.
- */
-static void
-put_logarithms (long v, token_type *p, int *np)
-{
-	int	i, n, start, end;
-
-	for (i = 1; i < *np; i += 2) {
-		if (p[i].token.operatr != ARCSINH || !get_operands(p, *np, i, &start, &end) || !found_var(&p[start], i - start, v))
-			continue;
-		n = 0;
-		put_expression(scratch, &n, &p[start], i - start, 3);
-		put_operator(scratch, &n, PLUS, 2);
-		put_expression(scratch, &n, &p[start], i - start, 6);
-		put_operation(scratch, &n, POWER, 2.0, 5);
-		put_operation(scratch, &n, PLUS, 1.0, 4);
-		put_operation(scratch, &n, POWER, 0.5, 3);
-		put_operation(scratch, &n, LOGARITHM, 1.0, 1);
-		replace_part(p, np, start, end, n);
-		i = start - 1;		/* there might be another one in the operand */
-	}
 }
 
 /*
@@ -1291,7 +1276,7 @@ combine_logarithms (long v, token_type *leftp, int *leftnp, token_type *rightp, 
 				if (logs[i] || fp->op == DIVIDE)
 					return false;
 				logs[i] = outer_operator(leftp, fp->start, fp->end);
-				if (logs[i] == 0 || leftp[logs[i]].token.operatr != LOGARITHM)
+				if (logs[i] == 0 || (leftp[logs[i]].token.operatr != LOGARITHM && leftp[logs[i]].token.operatr != ARCSINH))
 					return false;
 			} else {
 				put_operator(tlhs, &n_tlhs, fp->op, 1);
@@ -1317,10 +1302,12 @@ combine_logarithms (long v, token_type *leftp, int *leftnp, token_type *rightp, 
 	put_constant(trhs, &n_trhs, 0.0, 3);
 	n_logs = 0;
 	for (i = 0; i < n; i++) {
-		if (logs[i]) {
+		if (logs[i]) {			/* e^ln(x) and e^asinh(x) are simplified to x and x+(x^2+1)^.5 */
 			get_operands(leftp, *leftnp, logs[i], &start, &end);
 			put_operator(tlhs, &n_tlhs, TIMES, 1);
-			put_expression(tlhs, &n_tlhs, &leftp[start], logs[i] - start, 4);
+			put_variable(tlhs, &n_tlhs, V_E, 3);
+			put_operator(tlhs, &n_tlhs, POWER, 3);
+			put_expression(tlhs, &n_tlhs, &leftp[start], end - start, 4);
 			put_operation(tlhs, &n_tlhs, POWER, ratios[n_logs++], 2);
 		} else {
 			put_operator(trhs, &n_trhs, (terms[i].op == PLUS) ? MINUS : PLUS, 3);
@@ -2063,8 +2050,6 @@ solve_by_method (int method, long v, token_type *leftp, int *leftnp, token_type 
 			return false;
 		break;
 	case 4:
-		put_logarithms(v, leftp, leftnp);
-		put_logarithms(v, rightp, rightnp);
 		if (!combine_logarithms(v, leftp, leftnp, rightp, rightnp))
 			return false;
 		break;
@@ -2513,9 +2498,9 @@ g_of_f (
 		if (*side2np + 20 > n_tokens) {
 			error_huge();
 		}
+		*side1np = (operandp - 1) - side1p;
 		if (op == ARCSINH) {
-			make_sinh(side2p, side2np, 0, 0);
-			*side1np = (operandp - 1) - side1p;
+			make_sinh(side2p, side2np);
 			return true;
 		}
 		for (p2 = side2p; p2 < &side2p[*side2np]; p2++) {
@@ -2538,7 +2523,6 @@ g_of_f (
 			put_variable(side2p, side2np, V_PI, 2);
 			put_operation(side2p, side2np, DIVIDE, 2.0, 2);
 		}
-		*side1np = (operandp - 1) - side1p;
 #if	LIBRARY
 /* 2*acos(x) goes from 0 to 2*pi, so the periods next to that are needed as well: */
 		if (IS_ANGLE(op) && has_inverse_angle(side1p, *side1np, solve_variable)) {
@@ -2585,32 +2569,10 @@ g_of_f (
 		for (p2 = side2p; p2 < &side2p[*side2np]; p2++) {
 			p2->level += 2;
 		}
-		p2->level = 2;
-		p2->kind = OPERATOR;
-		p2->token.operatr = LOGARITHM;
-		p2++;
-		*p2 = one_token;
-		p2->level = 2;
-		p2++;
-		if (operandn != 1 || operandp->kind != VARIABLE || operandp->token.variable != V_E) {
-			p2->level = 1;
-			p2->kind = OPERATOR;
-			p2->token.operatr = DIVIDE;
-			p2++;
-			blt(p2, operandp, operandn * sizeof(token_type));
-			ep = p2 + operandn;
-			for (; p2 < ep; p2++) {
-				p2->level += 2;
-			}
-			p2->level = 2;
-			p2->kind = OPERATOR;
-			p2->token.operatr = LOGARITHM;
-			p2++;
-			*p2 = one_token;
-			p2->level = 2;
-			p2++;
-		}
-		*side2np = p2 - side2p;
+		put_operation(side2p, side2np, LOGARITHM, 1.0, 2);
+		put_operator(side2p, side2np, DIVIDE, 1);
+		put_expression(side2p, side2np, operandp, operandn, 3);
+		put_operation(side2p, side2np, LOGARITHM, 1.0, 2);
 		blt(side1p, p1 + 1, (*side1np - (operandn + 1)) * sizeof(token_type));
 		*side1np -= operandn + 1;
 		return true;

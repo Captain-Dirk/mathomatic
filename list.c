@@ -1328,42 +1328,29 @@ list_code (
 						case LOGARITHM:
 							APPEND(language == C ? "log" : language == JAVA ? "Math.log" : "math.log");
 							break;
-						case NORMCDF: {
-/* This form is exact for large negative numbers, too. */
-							char	*u_string, *composed;
-							size_t	size;
-
-							u_string = code_span_string(&equation[i], i2 - i, language, int_flag);
-							if (u_string) {
-								size = strlen(u_string) + 64;
-								composed = code_alloc(size);
-								if (composed) {
-									snprintf(composed, size, "(0.5*%s(-0.70710678118654752*%s))",
-									    language == PYTHON ? "math.erfc" : "erfc", u_string);
-									APPEND(composed);
-									free(composed);
-									compose_end = i2 + 2;
-								}
-								free(u_string);
-							}
-							break;
-						}
-						case ARCSINH: {
-/* Java doesn't have it. This form is exact for small and for large negative numbers, too. */
-							char	*u_string, *composed;
-							size_t	size;
-
+						case ARCSINH:
 							if (language != JAVA) {
 								APPEND(language == C ? "asinh" : "math.asinh");
 								break;
 							}
+/* fall through, Java doesn't have it */
+						case NORMCDF: {
+/* These forms are exact for large negative numbers, too, the one of asinh() also for small ones. */
+							char		*u_string, *composed;
+							char const	*format;
+							size_t		size;
+
 							u_string = code_span_string(&equation[i], i2 - i, language, int_flag);
 							if (u_string) {
+								format = "(0.5*erfc(-0.70710678118654752*%s))";
+								if (language == PYTHON)
+									format = "(0.5*math.erfc(-0.70710678118654752*%s))";
+								if (equation[i2].token.operatr == ARCSINH)
+									format = "(Math.signum(%s)*Math.log1p(Math.abs(%s)*(1.0 + Math.abs(%s)/(1.0 + Math.hypot(1.0, %s)))))";
 								size = 4 * strlen(u_string) + 128;
 								composed = code_alloc(size);
 								if (composed) {
-									snprintf(composed, size, "(Math.signum(%s)*Math.log1p(Math.abs(%s)*(1.0 + "
-									    "Math.abs(%s)/(1.0 + Math.hypot(1.0, %s)))))", u_string, u_string, u_string, u_string);
+									snprintf(composed, size, format, u_string, u_string, u_string, u_string);
 									APPEND(composed);
 									free(composed);
 									compose_end = i2 + 2;

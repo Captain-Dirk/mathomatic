@@ -511,6 +511,8 @@ main(void)
 	expect("Y=B*sinh(X-A)", "X", "asinh(Y/B) + A");
 	expect("Y=2^X-2^-X", "X", "asinh(Y/2)/ln(2)");
 	expect("Y=ln(e)*X", "Y", "X");
+	expect("asinh(X)=asinh(2*X)", "X", "0");
+	expect("(X^2+1)^(1/2)-X=(4*X^2+1)^(1/2)", "X", "0");
 	expect("Y=asinh(X)", "X", "(e^Y - (1/e^Y))/2");
 	expect("Y=sinh(asinh(X))+asinh(sinh(2*X))", "Y", "3*X");
 	expect("Y=asinh(A-B)+asinh(B-A)", "Y", "0");
