@@ -3800,7 +3800,8 @@ typedef struct {		/* a factor to solve, or a root of a cubic or quartic */
 	int		quartic;	/* true if it is a root of the quartic f, which has numbers as coefficients */
 	int		k;	/* which root of a cubic: -1 Cardano's, 0 to 2 those with cosines, 3 the cube root, */
 				/* and of a quartic: 0 to 3 */
-	double		number;	/* the root of the quartic, for the case that its formula has numbers that are too large */
+	int		has_number;	/* true if the coefficients are numbers and the root is real: then it is "number", */
+	double		number;		/* for the case that its formula has numbers that are too large */
 } rf_item;
 
 static rf_frac
@@ -4055,7 +4056,7 @@ rf_quartic_numbers (const double *c, double *roots)
 	int	k, real = 0;
 
 	for (k = 0; k < 4; k++)
-		roots[k] = NAN;
+		roots[k] = 0.0;
 	p = c2 - 3.0 * b * b / 8.0;
 	q = b * b * b / 8.0 - b * c2 / 2.0 + d;
 	r = -3.0 * b * b * b * b / 256.0 + b * b * c2 / 16.0 - b * d / 4.0 + e;
@@ -4162,11 +4163,33 @@ rf_put_quartic_root (token_type *equation, int *np, rf_quartic *qp, int k, int l
 }
 
 /*
- * Append root k of the quartic f in v at "level", as its formula. Return false if the numbers get too large for that,
- * nothing is appended then.
+ * Root k of a cubic with numbers as coefficients, as a number, by the formulas of rf_put_cubic_root().
  */
-static int
-rf_try_quartic_root (token_type *equation, int *np, rf_poly f, int v, int k, int level)
+static double
+rf_cubic_number (rf_cubic *cp, int k)
+{
+	double	p, q, shift, t;
+
+	if (!rf_frac_value(cp->p, &p) || !rf_frac_value(cp->q, &q) || !rf_frac_value(cp->shift, &shift))
+		return 0.0;
+	if (k < 0) {
+		t = sqrt(q * q / 4.0 + p * p * p / 27.0);
+		return cbrt(-q / 2.0 + t) + cbrt(-q / 2.0 - t) - shift;
+	}
+	if (k == 3)
+		return cbrt(-q) - shift;
+	t = 3.0 * q / (2.0 * p) * sqrt(-3.0 / p);
+	t = (t > 1.0) ? 1.0 : (t < -1.0) ? -1.0 : t;
+	return 2.0 * sqrt(-p / 3.0) * cos(acos(t) / 3.0 - 2.0 * acos(-1.0) * k / 3.0) - shift;
+}
+
+/*
+ * Append the root of a cubic or quartic in v that an item is, at "level": as its formula, and if the numbers
+ * get too large for that, as a number. A quartic without a real root gets a root of -1 then.
+ * This fails if there is neither.
+ */
+static void
+rf_put_root (token_type *equation, int *np, rf_item *ip, int v, int level)
 {
 	jmp_buf		save_jmp;
 	rf_quartic	q;
@@ -4175,14 +4198,26 @@ rf_try_quartic_root (token_type *equation, int *np, rf_poly f, int v, int k, int
 
 	blt(save_jmp, rf_jmp, sizeof(rf_jmp));
 	if (setjmp(rf_jmp) == 0) {
-		rf_depress_quartic(f, v, &q);
-		rf_put_quartic_root(equation, np, &q, k, level);
+		if (ip->cubic) {
+			rf_put_cubic_root(equation, np, ip->cubic, ip->k, level);
+		} else {
+			rf_depress_quartic(ip->f, v, &q);
+			rf_put_quartic_root(equation, np, &q, ip->k, level);
+		}
 		ok = true;
-	} else {
-		*np = n;
 	}
 	blt(rf_jmp, save_jmp, sizeof(rf_jmp));
-	return ok;
+	if (ok)
+		return;
+	*np = n;
+	if (ip->has_number) {
+		put_constant(equation, np, ip->number, level - 1);
+	} else if (ip->quartic) {
+		put_constant(equation, np, -1.0, level);
+		put_operation(equation, np, POWER, 0.5, level);
+	} else {
+		rf_fail();
+	}
 }
 
 /*
@@ -4303,17 +4338,16 @@ polynomial_factors (token_type *p, int n, long v, int *ens, char *inexact, int m
 		degree = rf_degree(out[i], kv);
 		if (degree == 4 && rf_numbers(out[i], kv, c)) {
 			real = rf_quartic_numbers(c, numbers);
-			if (real == 0)
-				real = 15;	/* all four, the caller sees that they are not real */
 			item.quartic = true;
-			for (item.k = 0; real > 0 && item.k < 4; item.k++) {
+			for (item.k = 0; real >= 0 && item.k < 4; item.k++) {
+				item.has_number = (real >> item.k) & 1;
 				item.number = numbers[item.k];
-				if ((real >> item.k) & 1)
+				if (item.has_number || real == 0)	/* if none is real, all four: the caller sees that */
 					rf_add_item(items, &n_items, max_factors, &item);
 			}
-			if (real > 0)
+			if (real >= 0)
 				continue;
-			item.quartic = false;
+			item.quartic = item.has_number = false;
 		}
 		if (degree != 3) {
 			if (n_out == 1 && degree == d)
@@ -4328,6 +4362,8 @@ polynomial_factors (token_type *p, int n, long v, int *ens, char *inexact, int m
 			if ((item.k < 0 && !(item.cubic->kinds & 1)) || (item.k >= 0 && item.k < 3 && !(item.cubic->kinds & 2))
 			    || (item.k == 3 && item.cubic->kinds != 4))
 				continue;
+			item.has_number = item.cubic->numbers;
+			item.number = rf_cubic_number(item.cubic, item.k);
 			rf_add_item(items, &n_items, max_factors, &item);
 		}
 	}
@@ -4337,10 +4373,7 @@ polynomial_factors (token_type *p, int n, long v, int *ens, char *inexact, int m
 		if (items[i].cubic || items[i].quartic) {
 			put_variable(lhs[en], &n_lhs[en], v, 1);
 			put_operator(lhs[en], &n_lhs[en], MINUS, 1);
-			if (items[i].cubic)
-				rf_put_cubic_root(lhs[en], &n_lhs[en], items[i].cubic, items[i].k, 2);
-			else if (!rf_try_quartic_root(lhs[en], &n_lhs[en], items[i].f, kv, items[i].k, 2))
-				put_constant(lhs[en], &n_lhs[en], items[i].number, 1);
+			rf_put_root(lhs[en], &n_lhs[en], &items[i], kv, 2);
 		} else {
 			rf_put_poly(lhs[en], &n_lhs[en], items[i].f, 1);
 		}

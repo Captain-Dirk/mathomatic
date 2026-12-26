@@ -35,6 +35,9 @@ Solving:
   to another, or much smaller than the coefficients. `matho_inexact()` tells
   which roots these are; improve them with `matho_root()` where that matters.
 - Quartics with numbers as coefficients are solved, like `x^4+x-1 = 0`.
+  Where the formula of a cubic or quartic has numbers too large to write
+  exactly, like for `13*x^3+4*x^2+7*x+9 = 0`, the roots are numbers; such a
+  factor used to make the whole polynomial unsolved.
 - There is the Lambert W function: `lambertw(x)` is the w from -1 on with
   `w*e^w = x`, and `lambertwm1(x)` the one up to -1. With these,
   `x*e^x = y`, `e^x+x = y`, `x+ln(x) = y`, `x*ln(x) = y`, `x^x = y` and

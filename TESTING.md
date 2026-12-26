@@ -32,9 +32,10 @@ array.
   each kind of relation is solved to, as text; errors and where they are in
   the input; limits of effort; that results stay valid; that nothing is
   written anywhere. Since 18.3 also: the values of `lambertw`, `lambertwm1`,
-  `digamma` and `norminv` against values calculated with 30 digits; 300
-  quartics with random numbers, where every root has to be one and none may
-  be missing; random linear systems; roots by `matho_root()` of relations
+  `digamma` and `norminv` against values calculated with 30 digits; cubics
+  and quartics with random numbers, 300 each with small ones and with ones
+  too large for the formulas, where every root has to be one and none may be
+  missing; random linear systems; roots by `matho_root()` of relations
   without a formula.
 - **`tests/score_test.c`**, which solves 24 typical relations for all of
   their 104 variables and 3000 random relations, and checks every root at
@@ -162,7 +163,7 @@ it can be repeated.
 |---|---|---|
 | `matho_value()` against the evaluation it replaced | the same bits at 46,056 points of 1,919 expressions; 4 times as fast, 38 instead of 153 ns a call | both functions of `lib/lib.c` called for the residual, all roots and their derivatives of `relations.txt` |
 | `lambertw`, `lambertwm1`, `norminv`, `digamma` | relative error at most 4.4e-15, 7e-16, 6.3e-16 (for probabilities down to 1e-300) and 1.3e-12 (next to a zero of digamma, where that is 5e-13 of the size of its terms) | 16,500 random arguments against mpmath with 40 digits |
-| The quartic formula | 1,500 random quartics, and quintics with a rational root: no wrong root, none missing, none given up | against `numpy.roots` |
+| Cubics and quartics with numbers | 1,500 random quartics, and quintics with a rational root; 3,000 cubics and 3,000 quartics with a first coefficient up to 97, where the formulas have numbers too large to write: no wrong root, none missing, none given up | against `numpy.roots` |
 | `matho_root()` | for the 136 relations without a formula, from a start 30 % off a root: a root in 87.5 % of 4,546 starts, in 78.1 % the one it came from; 1.4 microseconds a call | points made from `relations.txt` |
 | `matho_implicit()` | equal to the quotient of numerical derivatives of the residual at 8,056 of 8,076 points; the other 20 are at steep points of an exponential of a tangent | the same points |
 | Coefficients of 128 bits in `poly.c` | no gain: what overflows 64 bits overflowed these too, or filled the memory of a call earlier, and two relations got worse. Not kept | all inputs above, with a count at each place that gives up |

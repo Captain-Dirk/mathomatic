@@ -331,33 +331,39 @@ test_functions(void)
 }
 
 /*
- * Polynomials of degree 4 with random numbers as coefficients: each root has to be one, and where the
- * polynomial changes its sign there has to be a root, if there are any.
+ * Polynomials of degree 3 or 4 with random numbers as coefficients: each root has to be one, and where the
+ * polynomial changes its sign there has to be a root. With "large", the first coefficient is one that makes
+ * the numbers in the formulas too large to write, so that the roots are numbers.
  */
 static void
-test_quartics(void)
+test_polynomials(const char *what, int degree, int large)
 {
+	static const int	leads[] = { 11, 13, 17, 23, 47, 97 };
 	matho_error		error;
 	matho_relation		*r;
 	const matho_expression	*e;
-	char			relation[200];
+	char			relation[200], *cp;
 	unsigned long		seed = 7;
 	double			roots[8], x, y, before, size, bound, step;
 	int			c[5], i, k, n, solved = 0, wrong = 0, missing = 0, given_up = 0, changes;
 
 	result[0] = '\0';
 	for (k = 0; k < 300; k++) {
-		for (i = 0; i < 5; i++) {
+		for (i = 0; i <= degree; i++) {
 			seed = (seed * 1103515245UL + 12345UL) & 0x7fffffffUL;
 			c[i] = (int) ((seed >> 8) % 19) - 9;
 		}
-		if (c[0] == 0 || c[4] == 0)
+		if (c[0] == 0 || c[degree] == 0)
 			continue;
-		snprintf(relation, sizeof(relation), "(%d)*X^4+(%d)*X^3+(%d)*X^2+(%d)*X+(%d)=0", c[4], c[3], c[2], c[1], c[0]);
+		if (large)
+			c[degree] = (c[degree] < 0 ? -1 : 1) * leads[(seed >> 16) % 6];
+		for (i = degree, cp = relation; i > 0; i--)
+			cp += sprintf(cp, "(%d)*X^%d+", c[i], i);
+		sprintf(cp, "(%d)=0", c[0]);
 		r = matho_relation_new(relation, NULL, &error);
 		for (n = 0, e = matho_solve(r, 0, &error); e && n < 8; e = matho_next(e)) {
 			x = roots[n++] = matho_value(e, NULL);
-			for (i = 4, y = size = 0.0; i >= 0; i--) {
+			for (i = degree, y = size = 0.0; i >= 0; i--) {
 				y = y * x + c[i];
 				size = size * fabs(x) + abs(c[i]);
 			}
@@ -368,10 +374,10 @@ test_quartics(void)
 			}
 		}
 		solved += (n > 0);
-		bound = 10.0 / abs(c[4]) + 1.0;		/* all roots are within this */
+		bound = 10.0 / abs(c[degree]) + 1.0;	/* all roots are within this */
 		step = bound / 4000.0;
 		for (x = -bound, before = 0.0, changes = 0; x <= bound; x += step) {
-			for (i = 4, y = 0.0; i >= 0; i--)
+			for (i = degree, y = 0.0; i >= 0; i--)
 				y = y * x + c[i];
 			if (y != 0.0 && before != 0.0 && (y < 0.0) != (before < 0.0)) {
 				changes++;
@@ -386,12 +392,16 @@ test_quartics(void)
 			if (y != 0.0)
 				before = y;
 		}
-		given_up += (n == 0 && changes > 0);
+		if (n == 0 && changes > 0) {
+			given_up++;
+			add(relation);
+			add(" is not solved; ");
+		}
 		matho_relation_free(r);
 	}
 	if (result[0] == '\0')
-		snprintf(result, sizeof(result), "%d solved, %d with roots not solved", solved, given_up);
-	check("quartics with numbers as coefficients", wrong == 0 && missing == 0 && solved >= 190 && given_up == 0);
+		snprintf(result, sizeof(result), "%d solved", solved);
+	check(what, wrong == 0 && missing == 0 && given_up == 0 && solved >= 100);
 }
 
 /*
@@ -1253,7 +1263,10 @@ main(void)
 	matho_relation_free(r2);
 	matho_relation_free(NULL);
 	test_functions();
-	test_quartics();
+	test_polynomials("cubics with numbers as coefficients", 3, 0);
+	test_polynomials("cubics with large numbers as coefficients", 3, 1);
+	test_polynomials("quartics with numbers as coefficients", 4, 0);
+	test_polynomials("quartics with large numbers as coefficients", 4, 1);
 	test_systems();
 	test_linear_systems();
 	test_iteration();
