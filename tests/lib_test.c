@@ -167,6 +167,89 @@ expect_value(const char *relation, const char *variable, const double *x, double
 }
 
 /*
+ * Solve relations with the same variables for some of these, which are the first ones in "names".
+ * The result is all roots, or the error message.
+ */
+static matho_status
+solve_system(const char *const *names, const char *const *relations, int n)
+{
+	matho_error		error;
+	matho_relation		*r[16];
+	const matho_expression	*roots[16];
+	int			variables[16];
+	int			i;
+
+	result[0] = '\0';
+	for (i = 0; i < n; i++) {
+		r[i] = matho_relation_new(relations[i], names, &error);
+		variables[i] = i;
+	}
+	if (matho_solve_system(r, variables, n, roots, &error)) {
+		for (i = 0; i < n; i++) {
+			if (i)
+				add("; ");
+			add(matho_text(roots[i]));
+			if (matho_conditional(roots[i]))
+				add(" ?");
+		}
+	} else {
+		add(error.message);
+	}
+	for (i = 0; i < n; i++)
+		matho_relation_free(r[i]);
+	return error.status;
+}
+
+static void
+test_systems(void)
+{
+	static const char	*const names[] = { "X", "Y", "Z", "A", "B", "C", NULL };
+	static const char	*const sum[] = { "X+Y=A", "X-Y=B" };
+	static const char	*const three[] = { "X+Y+Z=A", "X-Y=B", "Z=C*X" };
+	static const char	*const product[] = { "X*Y=A", "X=2*Y" };
+	static const char	*const logarithms[] = { "ln(X)+ln(Y)=A", "ln(X)-ln(Y)=B" };
+	static const char	*const forward[] = { "X=A*exp(Y*B)", "C=X-Z" };		/* the rate from the price of a call */
+	static const char	*const same[] = { "X+Y=A", "X+Y=B" };
+	static const char	*const mixed[] = { "sin(X)+Y=A", "X*exp(Y)+Y^3=B" };
+	matho_error		error;
+	matho_relation		*r, *r2, *r3;
+	const matho_expression	*e;
+	int			variables[] = { 0, 0 };
+
+	check("two linear relations", solve_system(names, sum, 2) == MATHO_OK && strcmp(result, "(A + B)/2; (A - B)/2") == 0);
+	check("three linear relations", solve_system(names, three, 3) == MATHO_OK
+	    && strcmp(result, "(A + B)/(2 + C); ((A + B)/(2 + C)) - B; C*(A + B)/(2 + C)") == 0);
+	check("two roots, the first is used", solve_system(names, product, 2) == MATHO_OK
+	    && strcmp(result, "(2*A)^(1/2) ?; (A/2)^(1/2) ?") == 0);
+	check("relations with logarithms", solve_system(names, logarithms, 2) == MATHO_OK
+	    && strcmp(result, "e^((A + B)/2); e^((A - B)/2)") == 0);
+	check("each relation for the variable it has", solve_system(names, forward, 2) == MATHO_OK
+	    && strcmp(result, "Z + C; ln((Z + C)/A)/B") == 0);
+	check("relations that contradict each other", solve_system(names, same, 2) == MATHO_UNSOLVED && result[0]);
+	check("relations without formulas", solve_system(names, mixed, 2) == MATHO_UNSOLVED && result[0]);
+	check("a single relation", solve_system(names, sum, 1) == MATHO_OK && strcmp(result, "A - Y") == 0);
+
+	r = matho_relation_new("X+Y=A", names, &error);
+	r2 = matho_relation_new("X-Y=B", names, &error);
+	e = matho_solve(r2, 0, &error);
+	r3 = matho_substitute(r, 0, e, &error);
+	e = matho_solve(r3, 1, &error);
+	snprintf(result, sizeof(result), "%s", e ? matho_text(e) : error.message);
+	check("a variable replaced with a root of another relation", r3 && e && strcmp(result, "(A - B)/2") == 0);
+	matho_relation_free(r3);
+	matho_relation_free(r2);
+	r2 = matho_relation_new("X-Y=B", NULL, &error);
+	e = matho_solve(r2, 0, &error);
+	check("relations with other variables", matho_substitute(r, 0, e, &error) == NULL && error.status == MATHO_BAD_ARGUMENT
+	    && matho_solve_system(&r2, variables, 1, &e, &error) && matho_substitute(r, 9, matho_solve(r, 0, &error), &error) == NULL
+	    && matho_substitute(NULL, 0, e, &error) == NULL && matho_substitute(r, 0, NULL, &error) == NULL);
+	check("the same variable twice", !matho_solve_system(&r, variables, 2, &e, &error) && error.status == MATHO_BAD_ARGUMENT
+	    && !matho_solve_system(&r, variables, 0, &e, &error) && !matho_solve_system(NULL, variables, 1, &e, &error));
+	matho_relation_free(r);
+	matho_relation_free(r2);
+}
+
+/*
  * The normal distribution, and what it is good for: Black's formula for the price of an option,
  * all derivatives compared with their formulas, and the volatility from the price by iteration.
  */
@@ -851,6 +934,7 @@ main(void)
 	check("signal handler of the program is kept", signal(SIGFPE, SIG_DFL) == host_handler);
 	matho_relation_free(r2);
 	matho_relation_free(NULL);
+	test_systems();
 	matho_cleanup();
 	matho_cleanup();
 	if (failures)

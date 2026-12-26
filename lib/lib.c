@@ -585,6 +585,237 @@ matho_derivative (const matho_expression *expression, int variable, matho_error 
 	return run(derivative_task, &a, error) ? a.result : NULL;
 }
 
+/* ---------------- several relations ---------------- */
+
+#define	MAX_SYSTEM	16	/* maximum number of relations that are solved together */
+
+typedef struct {
+	const matho_relation	*relation;	/* what the variables are replaced in, if it is not the expression */
+	const matho_expression	*expression;
+	matho_relation		*owner;		/* the relation that the new expression is made for */
+	int			n;
+	int			variables[MAX_SYSTEM];
+	const matho_expression	*replacements[MAX_SYSTEM];
+	matho_relation		*new_relation;
+	matho_expression	*new_expression;
+} replace_arguments;
+
+static int
+same_variables (const matho_relation *a, const matho_relation *b)
+{
+	int	i;
+
+	if (a == NULL || b == NULL || a->n_names != b->n_names)
+		return false;
+	for (i = 0; i < a->n_names; i++) {
+		if (strcmp(a->names[i], b->names[i]) != 0)
+			return false;
+	}
+	return true;
+}
+
+static void
+replace_variables (const replace_arguments *a, token_type *side, int *np)
+{
+	int	i;
+
+	for (i = 0; i < a->n; i++) {
+		if (a->replacements[i] == NULL || !same_variables(a->replacements[i]->relation, a->owner))
+			fail(MATHO_BAD_ARGUMENT, "The expression is not of a relation with the same variables.");
+		if (a->variables[i] < 0 || a->variables[i] >= a->owner->n_names)
+			fail(MATHO_BAD_ARGUMENT, "There is no such variable.");
+		subst_var_with_exp(side, np, a->replacements[i]->tokens, a->replacements[i]->n_tokens, VAR_OFFSET + a->variables[i]);
+	}
+	organize(side, np);
+}
+
+/*
+ * Replace variables with expressions: in a relation, which makes a new one, or in an expression,
+ * which makes a simplified one for the owner.
+ */
+static void
+replace_task (void *argument)
+{
+	replace_arguments	*a = (replace_arguments *) argument;
+	matho_relation		*r;
+	root_type		roots[MAX_ROOTS];
+	long			result;
+	int			i, en;
+
+	if (a->owner == NULL)
+		fail(MATHO_BAD_ARGUMENT, "Relation missing.");
+	load_variables(a->owner);
+	if (a->expression) {
+		if (!same_variables(a->expression->relation, a->owner))
+			fail(MATHO_BAD_ARGUMENT, "The expression is not of a relation with the same variables.");
+		en = next_espace();
+		load_side(lhs[en], &n_lhs[en], a->expression->tokens, a->expression->n_tokens);
+		replace_variables(a, lhs[en], &n_lhs[en]);
+/* This is for simplifying it, with the usual checks: */
+		result = VAR_OFFSET + a->owner->n_names;
+		var_names[a->owner->n_names] = copy_string("result", 6);
+		rhs[en][0] = zero_token;
+		rhs[en][0].kind = VARIABLE;
+		rhs[en][0].token.variable = result;
+		n_rhs[en] = 1;
+		if (find_roots(en, result, roots) == 1)
+			a->new_expression = new_expression(a->owner, rhs[roots[0].en], n_rhs[roots[0].en]);
+		else
+			a->new_expression = new_expression(a->owner, lhs[en], n_lhs[en]);
+		return;
+	}
+	en = load_relation(a->relation);
+	replace_variables(a, lhs[en], &n_lhs[en]);
+	replace_variables(a, rhs[en], &n_rhs[en]);
+	r = a->new_relation;
+	r->names = (char **) allocate((a->owner->n_names + 1) * sizeof(char *));
+	r->positive = (char *) allocate(a->owner->n_names + 1);
+	for (i = 0; i < a->owner->n_names; i++) {
+		r->names[i] = copy_string(a->owner->names[i], strlen(a->owner->names[i]));
+		r->positive[i] = a->owner->positive[i];
+		r->n_names++;
+	}
+	r->left = (token_type *) allocate(n_lhs[en] * sizeof(token_type));
+	memcpy(r->left, lhs[en], n_lhs[en] * sizeof(token_type));
+	r->n_left = n_lhs[en];
+	r->right = (token_type *) allocate(n_rhs[en] * sizeof(token_type));
+	memcpy(r->right, rhs[en], n_rhs[en] * sizeof(token_type));
+	r->n_right = n_rhs[en];
+}
+
+EXPORT matho_relation *
+matho_substitute (const matho_relation *relation, int variable, const matho_expression *expression, matho_error *error)
+{
+	replace_arguments	a;
+
+	memset(&a, 0, sizeof(a));
+	a.relation = relation;
+	a.owner = (matho_relation *) relation;		/* only read */
+	a.n = 1;
+	a.variables[0] = variable;
+	a.replacements[0] = expression;
+	a.new_relation = (matho_relation *) calloc(1, sizeof(*a.new_relation));
+	if (a.new_relation == NULL) {
+		set_error(error, MATHO_NO_MEMORY, -1, "Out of memory.");
+		return NULL;
+	}
+	if (!run(replace_task, &a, error)) {
+		matho_relation_free(a.new_relation);
+		return NULL;
+	}
+	return a.new_relation;
+}
+
+/*
+ * Of all unused relations and unknown variables, find the pair with the best root: a single one before
+ * one of several, an unconditional one before a conditional one, and then the shortest.
+ *
+ * Return the root, NULL if no relation can be solved for any of the variables.
+ */
+static const matho_expression *
+best_root (matho_relation **work, const char *used, const int *variables, const char *solved, int n, int *ip, int *jp, matho_error *error)
+{
+	const matho_expression	*root, *best = NULL;
+	matho_error		e;
+	size_t			size, best_size = 0;
+	int			i, j;
+
+	set_error(error, MATHO_UNSOLVED, -1, "Unable to solve the relations for the variables.");
+	for (i = 0; i < n; i++) {
+		for (j = 0; j < n && !used[i]; j++) {
+			if (solved[j] || !matho_variable_used(work[i], variables[j]))
+				continue;
+			root = matho_solve(work[i], variables[j], &e);
+			if (root == NULL) {
+				if (e.status != MATHO_UNSOLVED && e.status != MATHO_NO_SOLUTION && e.status != MATHO_ANY_VALUE) {
+					*error = e;		/* something that trying on does not help */
+					return NULL;
+				}
+				continue;
+			}
+			size = strlen(root->text) + (root->next ? 100000 : 0) + (root->conditional ? 10000 : 0);
+			if (best == NULL || size < best_size) {
+				best = root;
+				best_size = size;
+				*ip = i;
+				*jp = j;
+			}
+		}
+	}
+	return best;
+}
+
+EXPORT int
+matho_solve_system (matho_relation *const *relations, const int *variables, int n, const matho_expression **roots, matho_error *error)
+{
+	matho_relation		*work[MAX_SYSTEM], *r;
+	const matho_expression	*found[MAX_SYSTEM];	/* the root for each variable, with the ones solved later in it */
+	replace_arguments	a;
+	char			owned[MAX_SYSTEM], used[MAX_SYSTEM], solved[MAX_SYSTEM];
+	int			order[MAX_SYSTEM];
+	int			i, j, k, step, conditional = false, ok = true;
+
+	if (relations == NULL || variables == NULL || roots == NULL || n < 1 || n > MAX_SYSTEM) {
+		set_error(error, MATHO_BAD_ARGUMENT, -1, "From 1 to 16 relations and as many variables are needed.");
+		return false;
+	}
+	for (i = 0; i < n; i++) {
+		roots[i] = NULL;
+		work[i] = relations[i];
+		owned[i] = used[i] = solved[i] = false;
+		for (j = 0; j < i && variables[j] != variables[i]; j++)
+			;
+		if (!same_variables(relations[i], relations[0]) || j < i || variables[i] < 0 || variables[i] >= relations[0]->n_names) {
+			set_error(error, MATHO_BAD_ARGUMENT, -1, "The relations need the same variables, and the variables to solve for must differ.");
+			return false;
+		}
+	}
+	for (step = 0; ok && step < n; step++) {
+		found[step] = best_root(work, used, variables, solved, n, &i, &j, error);
+		if (found[step] == NULL) {
+			ok = false;
+			break;
+		}
+		conditional |= (found[step]->next != NULL || found[step]->conditional);
+		order[step] = j;
+		used[i] = solved[j] = true;
+		for (k = 0; ok && k < n; k++) {
+			if (used[k] || !matho_variable_used(work[k], variables[j]))
+				continue;
+			r = matho_substitute(work[k], variables[j], found[step], error);
+			if (r == NULL) {
+				ok = false;
+				break;
+			}
+			if (owned[k])
+				matho_relation_free(work[k]);
+			work[k] = r;
+			owned[k] = true;
+		}
+	}
+/* The root found last has none of the variables in it. Put it into the one before, and so on: */
+	memset(&a, 0, sizeof(a));
+	a.owner = relations[0];
+	for (step = n - 1; ok && step >= 0; step--) {
+		a.expression = found[step];
+		a.new_expression = NULL;
+		ok = run(replace_task, &a, error);
+		if (!ok)
+			break;
+		a.new_expression->conditional = conditional;
+		roots[order[step]] = a.new_expression;
+		a.variables[a.n] = variables[order[step]];
+		a.replacements[a.n++] = a.new_expression;
+	}
+	for (i = 0; i < n; i++) {
+		if (owned[i])
+			matho_relation_free(work[i]);
+		if (!ok)
+			roots[i] = NULL;
+	}
+	return ok;
+}
+
 /* ---------------- using expressions ---------------- */
 
 EXPORT const char *

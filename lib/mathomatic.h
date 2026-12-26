@@ -119,6 +119,29 @@ EXPORT const matho_expression *matho_next(const matho_expression *root);		/* NUL
 EXPORT int matho_conditional(const matho_expression *root);
 
 /*
+ * Solve n relations with the same list of variables for n of these, which works where one relation after the
+ * other can be solved for a variable that is then replaced in the remaining ones. There may be up to 16.
+ * roots[i] gets the root for variables[i], with none of the variables that were solved for in it.
+ * It belongs to the first relation.
+ *
+ * Where a relation has several roots, only the first one is used. Then all roots are conditional,
+ * and so they are if one of those used is.
+ *
+ * Returns false if the relations cannot be solved this way, and the status MATHO_UNSOLVED.
+ */
+EXPORT int matho_solve_system(matho_relation *const *relations, const int *variables, int n,
+    const matho_expression **roots, matho_error *error);
+
+/*
+ * Replace a variable of a relation with an expression, like a root of another relation with the same list
+ * of variables. This is one step of the above, for programs that choose the roots themselves.
+ *
+ * Returns a new relation, NULL if there is an error. Free it with matho_relation_free().
+ */
+EXPORT matho_relation *matho_substitute(const matho_relation *relation, int variable,
+    const matho_expression *expression, matho_error *error);
+
+/*
  * The left minus the right side of the relation, which is 0 if the relation is satisfied.
  * Together with its derivative, this is what Newton's method needs, if there is no formula.
  */
