@@ -3,7 +3,10 @@
 **A small, portable computer algebra system in plain C — and the rare one
 that hands you its solutions as compilable C code.**
 
-> **The latest version is 18.2.0** — see [what changed](CHANGELOG.md).
+> **The latest version is 18.3.0** — see [what changed](CHANGELOG.md).
+>
+> **Version 18 was written with Claude Fable 5.2**, the AI model of Anthropic,
+> in an intensive collaboration: see [who wrote what](#who-wrote-what).
 >
 > **The call interface of the library of version 18 is totally incompatible
 > with version 17 and everything before it.** No function of the old interface
@@ -22,8 +25,9 @@ conservation at a new version. The symbolic math engine remains his work;
 on top of it this fork modernizes the sources (ANSI C prototypes, C++ and
 MSVC/MinGW compatibility, a shared-library build), replaces the library API
 by one made for embedding a solver into other programs, adds functions
-(`ln`, `exp`, the trigonometric and hyperbolic ones, the normal distribution),
-solves many more kinds of equations,
+(`ln`, `exp`, the trigonometric and hyperbolic ones, the normal distribution,
+the Lambert W function), solves many more kinds of equations, also several
+together and numerically where there is no formula,
 and improves the code generator so that the emitted C
 compiles as-is and matches the engine's semantics exactly (modulus modes,
 `sqrt`/`cbrt` and real roots of negative numbers, absolute values,
@@ -33,7 +37,7 @@ factorials, expanded small powers).
 
 | Version | Where | What it is |
 |---|---|---|
-| **18.2.0** | tag `18.2.0`, branch `master` | the latest version |
+| **18.3.0** | tag `18.3.0`, branch `master` | the latest version |
 | 17.0.1 | tag `17.0.1`, branch [`17`](https://github.com/Captain-Dirk/mathomatic/tree/17) | the old library interface, bug fixes only |
 | 16.0.5 | tag `mathomatic-16.0.5` | the last release of George Gesslein II, 2012 |
 
@@ -43,12 +47,19 @@ What is new in version 18, in short:
   commands, every real root returned separately and checked numerically,
   no input or output, and a limit for the effort of each call.
 - **Functions**: `ln`, `exp`, `sin`, `cos`, `tan` and their inverses, the
-  hyperbolic functions, and the normal distribution.
+  hyperbolic functions, the normal distribution, the Lambert W function, and
+  `digamma`.
 - **Solving**: the variable may be in several exponentials, logarithms, or
   sines and cosines. Polynomials with numbers as coefficients are factored
-  completely, and cubics have a formula.
+  completely; cubics have formulas, also with variables in their
+  coefficients, and so have quartics with numbers. Equations like
+  `x*e^x = y` are solved with the Lambert W function. Variables can be
+  declared positive, several relations are solved for several variables,
+  and what has no formula is found by Newton's method, in the library and
+  in the code it generates.
 - **Simplifying**: an exact check recognizes expressions that are 0, also
-  with several roots.
+  with several roots; logarithms are split where that is shorter.
+- **Speed**: values of expressions are calculated by compiled steps.
 
 All of it is in the [change log](CHANGELOG.md), and in full detail in
 [changes.txt](changes.txt).
@@ -58,7 +69,8 @@ All of it is in the [change log](CHANGELOG.md), and in full detail in
 Most computer algebra systems are big: a Lisp image (Maxima), a Python stack
 (SymPy), or a C++ library with bignum dependencies (GiNaC, SymEngine).
 Mathomatic is a single small C library with no dependencies beyond `libc`
-and `libm`, LGPL-licensed so it can be linked into closed-source software,
+and `libm`, LGPL-licensed so it can be linked into closed-source software
+(what this fork added is under 0BSD, see [below](#who-wrote-what)),
 and driven entirely by text strings: you pass in a relation, you get back
 the solution for any of its variables as a string.
 
@@ -135,10 +147,15 @@ Type `help examples` at the prompt, or read the
   function, and applies the quadratic formula to quadratic and
   biquadratic (any-degree `x^2n/x^n`) polynomial equations. Other polynomials
   with numbers as coefficients are factored completely, and each factor up to
-  a cubic is solved in closed form. Equations with the variable in several
-  exponentials, logarithms, or sines and cosines are reduced to these cases.
+  a quartic is solved in closed form; cubics also with variables in their
+  coefficients. Equations with the variable in several exponentials,
+  logarithms, or sines and cosines are reduced to these cases, and those like
+  `x*e^x = y` or `x+ln(x) = y` to the Lambert W function.
   `solve verify` checks every returned root by substitution; the library
-  checks each root numerically and returns all of them.
+  checks each root numerically and returns all of them. It also solves
+  several relations for several variables, takes into account which
+  variables are positive, and finds a root by Newton's method where there is
+  no formula.
 - **Calculus** — `derivative` of any expression; `integrate` and `laplace`
   (and inverse) for polynomials; `taylor` series expansion; `nintegrate`
   for numerical definite integrals (Simpson's rule).
@@ -160,22 +177,26 @@ Mathomatic is deliberately small. Know what it does *not* do:
   factoring polynomials and checking for 0 use exact integers, of 64 bits,
   and give up if a number gets larger.
 - **Few transcendental functions.** There are `ln`, `exp`, `sin`, `cos`, `tan`,
-  their inverses `asin`, `acos`, `atan`, and the normal distribution `normcdf`
-  with its inverse `norminv`, and `asinh`. The other hyperbolic functions,
+  their inverses `asin`, `acos`, `atan`, the normal distribution `normcdf`
+  with its inverse `norminv`, `asinh`, the Lambert W function `lambertw` with
+  its lower branch `lambertwm1`, and `digamma`. The other hyperbolic functions,
   `normpdf`, `erf` and `erfc` are converted to these. Trigonometry is basic: angles are in radians, a
   solution is only given within one period, and few identities are used to
   simplify. Arguments are taken as real numbers. The interactive `rmath`
   wrapper still converts trig functions to complex exponentials with m4 macros (`m4/`).
-- **Solving is for one relation and one variable**, in closed form: by
-  transposition, the quadratic and the cubic formula, and by factoring
-  polynomials with numbers as coefficients. Not solved are polynomials of
-  degree 4 and more that have no such factors, cubics where it depends on
-  other variables how many real roots there are, and equations like
-  `x*e^x = 1`. For these the library gives the residual and its derivative,
-  for Newton's method. The interactive program shows only one solution of an
-  equation that was split into factors, with a warning.
-  There is no one-shot simultaneous-equation solver; systems are reduced
-  step by step with the `eliminate` command (solve-and-substitute).
+- **Solving is in closed form**: by transposition, the quadratic and the
+  cubic formula, the quartic formula for numbers as coefficients, the Lambert
+  W function for equations like `x*e^x = 1`, and by factoring polynomials
+  with numbers as coefficients. Not solved are polynomials of degree 5 and
+  more that have no such factors, quartics with variables in their
+  coefficients, and most mixes of different functions of the unknown. For
+  these the library finds a root by Newton's method (`matho_root()`). The
+  roots of a cubic with variables in its coefficients lose digits for some
+  values. Several relations are solved together where one after the other
+  can be solved for a variable (`matho_solve_system()`), which is no general
+  solver for systems. The interactive program shows only one solution of an
+  equation that was split into factors, with a warning, and reduces systems
+  step by step with the `eliminate` command.
 - **Polynomial-only symbolic integration** (`integrate`, `laplace`).
 - **Not reentrant, not thread-safe.** Nearly all state is global. One
   engine per process; serialize access with a mutex if threads are involved.
@@ -189,15 +210,16 @@ Mathomatic is deliberately small. Know what it does *not* do:
 | Language / embedding | C, links anywhere | C++ | C++ (C API) | Python | Lisp (subprocess) |
 | License | LGPL | GPL | MIT | BSD | GPL |
 | Arithmetic | double + epsilon | exact (CLN) | exact (GMP) | exact | exact |
-| Solve for a variable | one relation, real roots, each checked | linear systems only | limited | extensive | extensive |
+| Solve for a variable | real roots, each checked; several relations by substitution; Newton's method without a formula | linear systems only | limited | extensive | extensive |
 | Emit compilable C | yes (`code c`) | yes (csrc printing) | yes (ccode) | yes (`ccode`/codegen) | via `fortran` etc. |
 | Footprint / deps | tiny, none | moderate + CLN | moderate + GMP | large Python stack | large |
 
 Pick Mathomatic when you want the *smallest* embeddable engine that can
 take `"solve this for x"` at runtime and give back one line of C — and your
-math is a single relation between real numbers, and fine in double precision.
-Pick one of the others when you need exact arithmetic, systems of equations,
-more than basic trigonometry, or heavier symbolic machinery.
+math is a few relations between real numbers, and fine in double precision.
+Pick one of the others when you need exact arithmetic, large or general
+systems of equations, more than basic trigonometry, or heavier symbolic
+machinery.
 
 ## The symbolic math library
 
@@ -214,8 +236,12 @@ the effort of each call is limited. The complete interface is described in
 | `matho_variable_count()`, `matho_variable_name()`, `matho_variable_used()` | its variables, known by their number |
 | `matho_solve(relation, variable, &error)`, `matho_next(root)` | the real roots, each checked numerically |
 | `matho_conditional(root)` | whether a root is valid only for some values of the other variables |
-| `matho_residual()`, `matho_derivative()` | what Newton's method needs, if there is no formula |
+| `matho_positive(relation, variable, 1)` | tell that a variable is positive, which makes roots simpler and fewer |
+| `matho_solve_system()`, `matho_substitute()` | several relations for as many variables; one step of that |
+| `matho_residual()`, `matho_derivative()`, `matho_root()` | the root by Newton's method, if there is no formula |
+| `matho_implicit(relation, variable, by, &error)` | the derivative of a variable from the relation as it is, with or without a formula |
 | `matho_text()`, `matho_code()`, `matho_value()` | an expression as text, as C, Java or Python code, or its value |
+| `matho_function_code(name)`, `matho_function_name(index)` | the C source of what the code needs beyond `math.h`, and of Newton's method; the names there are |
 | `matho_limit(limit)`, `matho_abort()` | limit the effort of each call, or abort it from another thread |
 | `matho_relation_free(relation)` | free the relation and everything made from it |
 | `matho_version()`, `matho_cleanup()` | version for cache keys; free the memory of the engine |
@@ -299,9 +325,33 @@ localization, ...).
   the library; the latter keeps a score of how many relations are solved correctly
 - `help` / `help examples` — built into the program itself
 
-## License and provenance
+## Who wrote what
 
-Copyright © 1987–2012 George Gesslein II. Licensed under the
-[GNU Lesser General Public License v2.1](COPYING); the documentation is
-under the GNU FDL. This fork carries his work forward so that it remains
-available, usable, and improving.
+**George Gesslein II** wrote Mathomatic from 1987 to 2012: the symbolic math
+engine, the interactive program, and its documentation, up to version
+16.0.5. Copyright © 1987–2012 George Gesslein II, licensed under the
+[GNU Lesser General Public License v2.1](COPYING); the documentation is under
+the GNU FDL.
+
+**This fork** carries his work forward so that it remains available, usable,
+and improving. Its first changes were made by hand in 2023: ANSI C
+prototypes, the compilers for Windows, the shared library. Version 17 of
+2026 has these, and code generation that compiles as it is.
+
+**Version 18 was written with Claude Fable 5.2**, the AI model of Anthropic,
+in December 2026, and Claude did most of the writing: the library interface
+and its implementation, the functions from `ln` to the Lambert W function,
+the ways of solving that version 18 added, the exact arithmetic with
+polynomials (factoring, common divisors, the cubic and the quartic formula),
+the numerical check of every root, the compiled evaluation, the tests with
+their score of solved relations, and this documentation. The owner of the
+fork set the goals, decided what the library is for and what it must not
+become, and judged the results, which were measured against version 17 and
+against SymPy, see the [change log](CHANGELOG.md).
+
+Everything that this fork has added and changed since version 17.0 is under
+the [Zero-Clause BSD license](COPYING.0BSD), which allows any use and asks
+for nothing. Most source files have work of both in them: such a file, and
+the library and the program as a whole, can only be used under the LGPL,
+while the parts of this fork may be taken and used by themselves under 0BSD.
+[COPYING.0BSD](COPYING.0BSD) says which files are entirely its own.

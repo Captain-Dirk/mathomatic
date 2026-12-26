@@ -1,13 +1,14 @@
 # Changes
 
-The latest version is **18.2.0**. This page sums up each version of this fork.
+The latest version is **18.3.0**. This page sums up each version of this fork.
 Every single change is in [changes.txt](changes.txt), which continues the
 log of the original author; his changes before version 16 are in
 [changes_series_15.txt](changes_series_15.txt).
 
 | Version | Where | What it is |
 |---|---|---|
-| **18.2.0** | tag [`18.2.0`](https://github.com/Captain-Dirk/mathomatic/tree/18.2.0), branch `master` | the latest version |
+| **18.3.0** | tag [`18.3.0`](https://github.com/Captain-Dirk/mathomatic/tree/18.3.0), branch `master` | the latest version |
+| 18.2.0 | tag [`18.2.0`](https://github.com/Captain-Dirk/mathomatic/tree/18.2.0) | |
 | 18.1.0 | tag [`18.1.0`](https://github.com/Captain-Dirk/mathomatic/tree/18.1.0) | |
 | 18.0.0 | tag [`18.0.0`](https://github.com/Captain-Dirk/mathomatic/tree/18.0.0) | the first with the new library interface |
 | 17.0.1 | tag [`17.0.1`](https://github.com/Captain-Dirk/mathomatic/tree/17.0.1), branch [`17`](https://github.com/Captain-Dirk/mathomatic/tree/17) | the old library interface, bug fixes only |
@@ -15,6 +16,71 @@ log of the original author; his changes before version 16 are in
 
 Programs that use the library of version 17 have to be rewritten for version
 18, see [Coming from version 17](README.md#coming-from-version-17).
+
+## 18.3.0
+
+26 December 2026. More relations are solved, also several of them for several
+variables; what has no formula is found numerically by the library; and
+values are calculated faster. The interface of 18.2 is as it was, with
+new functions beside it; a program gets more roots than before, and some of
+them marked as conditional.
+
+Solving:
+
+- Cubics with variables in their coefficients are solved, like
+  `a*x^3+b*x^2+c*x+d = 0`, or the price of a bond with three coupons for its
+  yield. Where it depends on the values which formula applies, the library
+  returns the roots of both; those of the other one are not real then. The
+  roots of such a cubic are conditional: they lose digits where one is close
+  to another, or much smaller than the coefficients. Improve them with
+  `matho_root()` where that matters.
+- Quartics with numbers as coefficients are solved, like `x^4+x-1 = 0`.
+- There is the Lambert W function: `lambertw(x)` is the w from -1 on with
+  `w*e^w = x`, and `lambertwm1(x)` the one up to -1. With these,
+  `x*e^x = y`, `e^x+x = y`, `x+ln(x) = y`, `x*ln(x) = y`, `x^x = y` and
+  `a^x = b*x+c` are solved for x.
+- What is in a logarithm is positive, or the relation is not real. So
+  `ln(x^2)` is `2*ln(x)` in a relation that has `ln(2*x)` too, and
+  `y = (a+b)*ln(x^2)+a*ln(2*x)` is solved.
+- `matho_positive()` tells that a variable is positive, like a price. Then
+  the root of `x^2` is `x`, a solution that is never positive is no root, and
+  the cubic of the bond has a single formula.
+- `matho_solve_system()` solves several relations for as many variables, by
+  solving one after the other and replacing its variable in the rest;
+  `matho_substitute()` is one such step.
+- `matho_root()` finds a root by Newton's method where there is no formula,
+  from the residual and its derivative. `matho_implicit()` is the derivative
+  of a variable with respect to another one from the relation as it is, which
+  needs no formula either.
+
+Functions and code:
+
+- `digamma(x)` is new, and with it the derivative of `x!`, which is
+  `x!*digamma(x+1)`.
+- `matho_function_code()` returns the C source of the functions that the
+  code uses and `math.h` does not have: `norminv`, `lambertw`, `lambertwm1`
+  and `digamma`, and of `newton`, which is what `matho_root()` does. These
+  are the very functions that the library calculates with, and they are
+  right also if the code is compiled with `-ffast-math`.
+  `matho_function_name()` lists their names.
+- `matho_value()` is three times as fast: an expression is compiled to a
+  list of steps when it is made.
+
+Simplifying:
+
+- Logarithms of products, quotients and powers are split if that makes an
+  expression shorter, those of numbers into their prime factors:
+  `ln(x^3)-3*ln(x)` is 0, `ln(2*x)-ln(2)` is `ln(x)`, `ln(8)/ln(2)` is 3,
+  and `ln(12)-ln(3)` is `2*ln(2)`.
+- `(x^4)^(1/4)` is `(x^2)^(1/2)`, and `9^(1/4)` is `3^(1/2)`.
+- The library simplifies large fractions that it gave up on before, as the
+  last simplification of a root may take longer.
+
+License:
+
+- What this fork has added and changed since version 17.0 is under the
+  [Zero-Clause BSD license](COPYING.0BSD). The work of George Gesslein II
+  stays under the LGPL, and with it the library and the program as a whole.
 
 ## 18.2.0
 

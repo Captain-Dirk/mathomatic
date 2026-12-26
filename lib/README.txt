@@ -7,7 +7,9 @@ symbolic math library. With this library any C or C++ program can read
 relations between real variables, and solve them for each variable.
 
 Mathomatic is released under the GNU Lesser General Public License, so that
-even closed-source software can make use of it.
+even closed-source software can make use of it. The interface in this
+directory, and all else that was added since version 17, is under the
+Zero-Clause BSD license, see the file "COPYING.0BSD".
 
 The following reads a relation and solves it for the variable with number 2:
 
@@ -29,8 +31,9 @@ This displays:
 
 A solution can also be converted to C, Java, or Python source code with
 matho_code(), or calculated with matho_value(). If there is no formula for a
-variable, use matho_residual() and matho_derivative() for finding the value
-numerically with Newton's method. All functions are described in the file
+variable, matho_root() finds the value numerically with Newton's method, from
+matho_residual() and its matho_derivative(). Several relations are solved
+together with matho_solve_system(). All functions are described in the file
 "mathomatic.h" and the man page "mathomatic.3".
 
 What a program can rely on:

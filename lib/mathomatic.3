@@ -1,4 +1,4 @@
-.TH mathomatic 3 "23 December 2026" "Mathomatic" "Symbolic Math Library"
+.TH mathomatic 3 "26 December 2026" "Mathomatic" "Symbolic Math Library"
 .SH NAME
 mathomatic \- solve relations between real variables
 .SH SYNOPSIS
@@ -10,17 +10,26 @@ mathomatic \- solve relations between real variables
 .BI "int matho_variable_count(const matho_relation *" relation );
 .BI "const char *matho_variable_name(const matho_relation *" relation ", int " variable );
 .BI "int matho_variable_used(const matho_relation *" relation ", int " variable );
+.BI "void matho_positive(matho_relation *" relation ", int " variable ", int " positive );
 .PP
 .BI "const matho_expression *matho_solve(matho_relation *" relation ", int " variable ", matho_error *" error );
 .BI "const matho_expression *matho_next(const matho_expression *" root );
 .BI "int matho_conditional(const matho_expression *" root );
 .BI "const matho_expression *matho_residual(matho_relation *" relation ", matho_error *" error );
 .BI "const matho_expression *matho_derivative(const matho_expression *" expression ", int " variable ", matho_error *" error );
+.BI "const matho_expression *matho_implicit(matho_relation *" relation ", int " variable ", int " by ", matho_error *" error );
+.BI "int matho_solve_system(matho_relation *const *" relations ", const int *" variables ", int " n ,
+.BI "                       const matho_expression **" roots ", matho_error *" error );
+.BI "matho_relation *matho_substitute(const matho_relation *" relation ", int " variable ,
+.BI "                       const matho_expression *" expression ", matho_error *" error );
 .PP
 .BI "const char *matho_text(const matho_expression *" expression );
 .BI "const char *matho_code(const matho_expression *" expression ", matho_language " language ,
 .BI "                       const char *const *" names ", matho_error *" error );
 .BI "double matho_value(const matho_expression *" expression ", const double *" values );
+.BI "double matho_root(const matho_expression *" residual ", const matho_expression *" slope ", int " variable ", double *" values );
+.BI "const char *matho_function_code(const char *" name );
+.BI "const char *matho_function_name(int " index );
 .PP
 .BI "unsigned long matho_limit(unsigned long " limit );
 .B void matho_abort(void);
@@ -39,7 +48,7 @@ It writes nothing to any file, installs no signal handlers, and works the same i
 reads a relation.
 Known are the operators + \- * / ^ (or **), // (truncating division), % (modulus), ! and |x|,
 the functions sqrt, cbrt, abs, exp, ln, sin, cos, tan, asin, acos, atan, sinh, cosh, tanh, asinh, acosh, atanh,
-normcdf, norminv, normpdf, erf and erfc, and the constants e and pi.
+normcdf, norminv, normpdf, erf, erfc, lambertw, lambertwm1 and digamma, and the constants e and pi.
 .PP
 Angles are in radians.
 The hyperbolic functions except asinh() are converted to powers of e and logarithms.
@@ -76,11 +85,48 @@ returns true if a root does not satisfy the relation for some values of the othe
 like X = Y^2 for Y = sqrt(X) with a negative Y.
 In this case, check that the residual is 0.
 .PP
+.B matho_positive()
+tells that a variable is always positive, or with 0 that it may have any sign.
+Then roots are simpler where that is what they depend on, a solution for the variable that is never positive
+is no root, and one that is not always positive is conditional.
+What is in a logarithm of the relation is known to be positive without this.
+.PP
+The roots of a cubic with variables in its coefficients are always conditional:
+for some values they are not real, or lose digits.
+.PP
 .B matho_residual()
 returns the left minus the right side of the relation, and
 .B matho_derivative()
 the derivative of any expression.
-Together they are what Newton's method needs if there is no formula for a variable.
+Together they are what Newton's method needs if there is no formula for a variable:
+.B matho_root()
+finds the value of the variable for which the residual is 0, with
+.I slope
+as its derivative with respect to the variable.
+The search starts at the value that the variable has in
+.IR values ,
+and the root is stored there. The result is NaN if none is found.
+.PP
+.B matho_implicit()
+returns the derivative of a variable with respect to another one, from the relation as it is.
+It needs no formula for the variable, which is in this expression itself.
+.SS Several relations
+.B matho_solve_system()
+solves
+.I n
+relations with the same list of variables for
+.I n
+of these, where one relation after the other can be solved for a variable that is then replaced in the remaining ones.
+It returns false if that is not so.
+.I roots[i]
+is the root for
+.IR variables[i] ,
+and belongs to the first relation.
+If a relation has several roots, the first is used, and all results are conditional.
+.PP
+.B matho_substitute()
+is one step of this: it returns a new relation, with a variable replaced by an expression
+of a relation with the same variables, like a root.
 .SS Results
 .B matho_text()
 returns an expression as text that
@@ -92,6 +138,15 @@ returns it in the language MATHO_C (or C++), MATHO_JAVA or MATHO_PYTHON.
 .I names
 is what to call the variables there, like \(lqX[0]\(rq, or NULL for their own names.
 The string is valid until the next call for the same expression.
+.PP
+.B matho_function_code()
+returns the C source of a function that the code may use and math.h does not have:
+\(lqnorminv\(rq, \(lqlambertw\(rq, \(lqlambertwm1\(rq or \(lqdigamma\(rq.
+\(lqnewton\(rq is the source of what
+.B matho_root()
+does, see mathomatic.h. It returns NULL for any other name.
+.B matho_function_name()
+returns these names for the numbers from 0 on, then NULL.
 .PP
 .B matho_value()
 calculates it.

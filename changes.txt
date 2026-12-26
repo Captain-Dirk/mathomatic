@@ -682,3 +682,56 @@ CHANGES MADE TO MATHOMATIC 18.2.0 TO BRING IT UP TO THE NEXT VERSION:
            The derivative by a variable that is not in an expression is 0.
            It was a negative zero, which is -0.0 in code if the library is
            compiled with -ffast-math.
+
+12/26/26 - The Lambert W function: lambertw(x) is the w from -1 on with
+           w*e^w = x, and lambertwm1(x) the one up to -1. Equations like
+           x*e^x = y, e^x+x = y, x+ln(x) = y, x*ln(x) = y, x^x = y, and
+           a^x = b*x+c are solved with them. The program gives the solution
+           with lambertw(x) only, with a warning.
+
+           digamma(x), the derivative of ln((x-1)!). With it, x! has a
+           derivative: x!*digamma(x+1).
+
+           The quartic formula, for polynomials with numbers as coefficients.
+           Only the real roots are given. A root that comes out of the
+           formula as a number is improved with Newton's method.
+
+           Cubics with variables in their coefficients are solved. Where it
+           depends on the values which formula applies, the roots of both
+           are given: those of the one that does not apply are not real.
+
+           Logarithms of products, quotients and powers are split if that
+           makes an expression shorter, those of numbers into their prime
+           factors: ln(x^3)-3*ln(x) is 0, ln(8)/ln(2) is 3, and ln(12)-ln(3)
+           is 2*ln(2). What is in a logarithm is known to be positive there.
+
+           (x^4)^(1/4) is (x^2)^(1/2), and 9^(1/4) is 3^(1/2).
+
+           Symbolic Math Library:
+           matho_positive() tells that a variable is positive. What is in a
+           logarithm of the relation is known to be positive without that.
+           Then ln(x^2) is 2*ln(x), the root of x^2 is x, a solution that is
+           never positive is no root, and the points at which roots are
+           checked have positive values only.
+
+           matho_solve_system() solves several relations for as many
+           variables, and matho_substitute() replaces a variable with a root
+           of another relation.
+
+           matho_root() finds a root by Newton's method, matho_implicit()
+           returns the derivative of a variable from the relation as it is,
+           and matho_function_code() the C source of norminv(), lambertw(),
+           lambertwm1(), digamma(), and of Newton's method. matho_function_name()
+           lists these names. The functions are right also if the code is
+           compiled with -ffast-math.
+
+           matho_value() runs a list of steps that the expression was
+           compiled to, which is three times as fast.
+
+           The roots of a cubic with variables in its coefficients are
+           conditional, as they lose digits for some values.
+
+           The last simplification of a root may take half a million steps,
+           so that large fractions are simplified.
+
+Mathomatic version 18.3.0.
