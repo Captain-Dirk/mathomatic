@@ -74,4 +74,12 @@ if command -v "$CXX" >/dev/null 2>&1; then
 fi
 
 "$CC" -O1 -w -o "$TMP/code" "$TMP/code.c" -lm && "$TMP/code" || rv=1
+
+# The functions of matho_function_code() once more, compiled so that a compiler may leave out
+# what is there for NaN and infinity:
+if "$CC" -O2 -ffast-math -w -o "$TMP/fast" "$TMP/code.c.fast.c" -lm 2>/dev/null; then
+	"$TMP/fast" || rv=1
+else
+	echo "skipped: the compiler has no -ffast-math"
+fi
 exit $rv

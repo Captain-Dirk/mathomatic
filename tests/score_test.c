@@ -544,6 +544,63 @@ iterate(const char *relation, const char *variable, const char *left)
 	return found == 10;
 }
 
+/*
+ * Write a program that tests the functions of matho_function_code() where they have no value, or get none.
+ * It is to be compiled with -ffast-math, which makes a compiler leave out what a function does for NaN and
+ * infinity, unless that is done with the bits of the number, as these functions do.
+ */
+static void
+write_fast_test(const char *code_path)
+{
+	char	path[1000];
+	FILE	*fp;
+	int	i;
+
+	snprintf(path, sizeof(path), "%s.fast.c", code_path);
+	if ((fp = fopen(path, "w")) == NULL)
+		return;
+	fprintf(fp, "#include <stdio.h>\n#include <math.h>\n");
+	for (i = 0; matho_function_name(i); i++)
+		fputs(matho_function_code(matho_function_name(i)), fp);
+	fprintf(fp, "static int not_finite(double d) { union { double d; unsigned long long u; } b; b.d = d;"
+	    " return ((b.u >> 52) & 0x7ff) == 0x7ff; }\n"
+	    "static int is_nan(double d) { union { double d; unsigned long long u; } b; b.d = d;"
+	    " return not_finite(d) && (b.u & 0xfffffffffffffULL) != 0; }\n"
+	    "static double square(const double *x, void *c) { return x[0] * x[0] - 2.0; }\n"
+	    "static double twice(const double *x, void *c) { return 2.0 * x[0]; }\n"
+	    "static double above(const double *x, void *c) { return x[0] * x[0] + 1.0; }\n"
+	    "static int bad;\n"
+	    "static void check(const char *what, int ok) { if (!ok) { printf(\"FAIL: with -ffast-math: %%s\\n\", what); bad++; } }\n"
+	    "int main(void) {\n"
+	    " volatile double zero = 0.0, one = 1.0;\n"
+	    " double nan = zero / zero, inf = one / zero, x[1], r;\n"
+	    " check(\"norminv(NaN)\", is_nan(norminv(nan)));\n"
+	    " check(\"norminv(2)\", is_nan(norminv(2.0 * one)));\n"
+	    " check(\"norminv(0)\", not_finite(norminv(zero)) && !is_nan(norminv(zero)));\n"
+	    " check(\"norminv(0.3)\", fabs(norminv(0.3 * one) + 0.524400512708040816) < 1e-14);\n"
+	    " check(\"lambertw(NaN)\", is_nan(lambertw(nan)));\n"
+	    " check(\"lambertw(infinity)\", not_finite(lambertw(inf)) && !is_nan(lambertw(inf)));\n"
+	    " check(\"lambertw(-1)\", is_nan(lambertw(-one)));\n"
+	    " check(\"lambertw(1)\", fabs(lambertw(one) - 0.567143290409783873) < 1e-14);\n"
+	    " check(\"lambertwm1(1)\", is_nan(lambertwm1(one)));\n"
+	    " check(\"lambertwm1(NaN)\", is_nan(lambertwm1(nan)));\n"
+	    " check(\"lambertwm1(-0.1)\", fabs(lambertwm1(-0.1 * one) + 3.57715206395729714) < 1e-14);\n"
+	    " check(\"digamma(NaN)\", is_nan(digamma(nan)));\n"
+	    " check(\"digamma(0)\", is_nan(digamma(zero)));\n"
+	    " check(\"digamma(1)\", fabs(digamma(one) + 0.577215664901532861) < 1e-14);\n"
+	    " x[0] = 1.0; r = newton(square, twice, 0, x, 0);\n"
+	    " check(\"newton() for the root of 2\", fabs(r - 1.41421356237309505) < 1e-15 && x[0] == r);\n"
+	    " x[0] = 1.0; r = newton(above, twice, 0, x, 0);\n"
+	    " check(\"newton() without a root\", is_nan(r) && x[0] == 1.0);\n"
+	    " x[0] = nan; r = newton(square, twice, 0, x, 0);\n"
+	    " check(\"newton() from NaN\", is_nan(r));\n"
+	    " x[0] = inf; r = newton(square, twice, 0, x, 0);\n"
+	    " check(\"newton() from infinity\", is_nan(r));\n"
+	    " if (!bad) printf(\"ok: functions for generated code with -ffast-math\\n\");\n"
+	    " return bad != 0;\n}\n");
+	fclose(fp);
+}
+
 /* ---------------- the relations ---------------- */
 
 /* Typical relations, all variables are solved for. Not all of them can be solved yet, that is the point. */
@@ -652,6 +709,7 @@ main(int argc, char **argv)
 		    "  printf(\"FAIL: code: %%s: %%.17g instead of %%.17g\\n\", what, d, expected); bad++; } }\n", "");
 		for (i = 0; matho_function_name(i); i++)
 			fputs(matho_function_code(matho_function_name(i)), code_file);
+		write_fast_test(argv[2]);
 	}
 	verbose = (argc > 3);
 	memset(score, 0, sizeof(score));
