@@ -63,24 +63,25 @@ array.
   more. This found that such a compiler multiplies with the reciprocal where
   the factoring of integers divides, so that 443/443 was not 1, and any
   relation with the root of such a number ended in an internal error. Plain
-  `-ffast-math` does not work: the library has to tell NaN and infinity from
-  numbers.
-- **The surroundings**: the library object files neither use nor export
-  anything but `matho_...` (no `printf`, no `exit`, no `signal`), the header
-  compiles as C99 and C++ with all warnings as errors, and every source file
-  compiles as C++.
+  `-ffast-math` does not work, 35 of the checks fail with it: the library
+  has to tell NaN and infinity from numbers.
+- **The surroundings**: as a shared library it exports nothing but
+  `matho_...` and uses none of `printf`, `exit`, `signal` and the like; the
+  header compiles as C99 and as C++ with all warnings as errors, and every
+  source file compiles as C++.
 
 ## How the library itself checks a root
 
 A root is not returned because a derivation led to it. `check_roots()` in
 `solve.c` calculates every candidate at a hundred points or more, chosen so
-that the relation has a root there, and puts it into the relation. All of this is done with a bound of
-the rounding error (`eval_operator()`), so that "does not hold" and "cannot
-tell, the numbers are too large" are different outcomes. A root that holds
-nowhere is dropped; one that fails at some points is *conditional*; the first
-root is the one that is right most often for positive values. Since 18.3 a
-root can also be *inexact*: right, but losing digits for some values, which
-the roots of a cubic with variables in its coefficients do.
+that the relation has a root there, and puts it into the relation. All of
+this is done with a bound of the rounding error (`eval_operator()`), so that
+"does not hold" and "cannot tell, the numbers are too large" are different
+outcomes. A root that holds nowhere is dropped; one that fails at some
+points is *conditional*; the first root is the one that is right most often
+for positive values. Since 18.3 a root can also be *inexact*: right, but
+losing digits for some values, which the roots of a cubic with variables in
+its coefficients do.
 
 This is the main net under every change of the solver: a new way of solving
 may produce wrong candidates, and they do not get out. What it cannot see is
@@ -157,9 +158,10 @@ for which there is no formula. `matho_root()` is for these.
 Reading the tables: SymPy solves in the complex numbers and with exact
 arithmetic, and can do far more than is asked here. The comparison is on
 this library's home ground, one relation between real numbers. The typical
-relations were chosen before the others were generated, and the generated
-ones by a random program, not by what Mathomatic can do; the expressions to
-simplify were written by hand and do favour what was worked on.
+relations were written first, and the others, like the fractions and
+polynomials to simplify, come from a random program. The identities of
+powers, logarithms, roots, trigonometric and hyperbolic functions were
+written by hand, and they are what this version was worked on with.
 
 ## Other measurements at 18.3.0
 
@@ -194,8 +196,8 @@ Known, and not hidden by the tests. A good place to start.
   double angles, no sum of angles. A polynomial in several variables is not
   factored if it is a quadratic in one of them with a square as its
   discriminant, like `2*a^2 + 3*a*x + 6*a + x^2 + 4*x + 4`. Nested roots are
-  not always denested. `expressions.txt` has an example of each; SymPy does
-  most of them.
+  not always denested. `expressions.txt` has an example of each; `simplify()`
+  of SymPy does the hyperbolic and most of the trigonometric ones.
 - **Exact arithmetic** is in 64 bits. Where the greatest common divisor of
   polynomials in several variables overflows, a method that calculates
   modulo primes would help, more bits do not.
