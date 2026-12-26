@@ -646,6 +646,8 @@ implicit_task (void *argument)
 		fail(MATHO_BAD_ARGUMENT, "Relation missing.");
 	if (a->variable < 0 || a->variable >= a->relation->n_names || a->by < 0 || a->by >= a->relation->n_names)
 		fail(MATHO_BAD_ARGUMENT, "There is no such variable.");
+	if (a->by == a->variable)
+		fail(MATHO_BAD_ARGUMENT, "This is the derivative of a variable with respect to itself.");
 	if (!matho_variable_used(a->relation, a->variable))
 		fail(MATHO_BAD_ARGUMENT, "The variable is not in the relation.");
 	en = load_relation(a->relation);
@@ -802,9 +804,12 @@ best_root (system_type *s, const int *variables, int n, int *ip, int *jp, matho_
 			if (!s->tried[i][j]) {
 				s->root[i][j] = matho_solve(s->work[i], variables[j], &e);
 				s->tried[i][j] = true;
-				if (s->root[i][j] == NULL && e.status != MATHO_UNSOLVED && e.status != MATHO_NO_SOLUTION
-				    && e.status != MATHO_ANY_VALUE) {
-					*error = e;		/* something that trying on does not help */
+/* A relation that is too much to solve for a variable is like one without a root, another one may do. */
+/* All else is something that trying on does not help: */
+				if (s->root[i][j] == NULL && (e.status == MATHO_ABORTED || e.status == MATHO_NO_MEMORY
+				    || e.status == MATHO_BAD_ARGUMENT || e.status == MATHO_INTERNAL)) {
+					if (error)
+						*error = e;
 					return NULL;
 				}
 			}

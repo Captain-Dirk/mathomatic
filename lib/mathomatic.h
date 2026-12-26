@@ -163,7 +163,7 @@ EXPORT const matho_expression *matho_derivative(const matho_expression *expressi
  * The derivative of a variable of the relation with respect to another one, from the relation as it is:
  * with f for its residual, this is -(df/d"by")/(df/d"variable"). It needs no formula for the variable,
  * the variable itself is in this expression. So "values" must have its value when this is calculated.
- * This is usually shorter than the derivative of a root.
+ * This is usually shorter than the derivative of a root. "by" has to be another variable.
  */
 EXPORT const matho_expression *matho_implicit(matho_relation *relation, int variable, int by, matho_error *error);
 

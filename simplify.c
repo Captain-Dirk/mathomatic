@@ -1981,7 +1981,10 @@ integer_root_simp (token_type *equation, int *np)
 					}
 				}
 				if (d1 == 1.0) {
-/* 9^(1/4) is 3^(1/2): divide the exponents of the prime factors and the denominator by what they have in common */
+/* 9^(1/4) is 3^(1/2): divide the exponents of the prime factors and the denominator by what they have in common. */
+/* Not for a negative number, of which an even root would become an odd one. */
+					if (d2 < 0.0)
+						continue;
 					d1 = denominator;
 					for (j = 0; j < uno; j++) {
 						if (unique[j] > 0.0)

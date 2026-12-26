@@ -225,6 +225,7 @@ solve_ways (token_type *wantp, int wantn, token_type *leftp, int *leftnp, token_
 	jmp_buf		save_save;
 	volatile int	method;		/* 0 is the normal way, for the others see solve_by_method() */
 	const int	old_divisors = n_divisors;
+	const int	mark = inferred_mark();
 	int		divided[ARR_CNT(divisors)];
 	int		i, j, n;
 	int		rv = 0;
@@ -254,8 +255,10 @@ solve_ways (token_type *wantp, int wantn, token_type *leftp, int *leftnp, token_
 					rv = -2;
 				}
 			}
-		} else if (method && (i != 13 || (work_limit != limit && work_done > work_limit))) {
-			rv = i = 0;		/* it was only a try */
+		} else {
+			forget_inferred(mark);	/* what an expression told is not known beyond it */
+			if (method && (i != 13 || (work_limit != limit && work_done > work_limit)))
+				rv = i = 0;	/* it was only a try */
 		}
 		work_limit = limit;
 		partial_flag = true;		/* these might have been changed temporarily */
@@ -1417,9 +1420,12 @@ split_logarithms (long v, token_type *p, int *np)
 			start = factors[0].start;
 		} else {
 			loc = outer_operator(p, start, i);
-			if (loc == 0 || p[loc].token.operatr != POWER || found_var(&p[loc+1], i - (loc + 1), v)
-			    || (i == loc + 2 && p[loc+1].kind == CONSTANT && !keeps_sign(p[loc+1].token.constant)
-			    && !is_positive(&p[start], loc - start)))
+			if (loc == 0 || p[loc].token.operatr != POWER || found_var(&p[loc+1], i - (loc + 1), v))
+				continue;
+/* An even power can be that of a negative number. Any other one cannot if the relation is to be real, and v is in */
+/* a relation that is. Without v nothing is known about that: then a variable in the exponent may be an even number. */
+			if (!is_positive(&p[start], loc - start)
+			    && ((i == loc + 2 && p[loc+1].kind == CONSTANT) ? !keeps_sign(p[loc+1].token.constant) : (v == 0)))
 				continue;
 			put_operator(scratch, &n, PLUS, 1);
 			put_expression(scratch, &n, &p[loc+1], i - (loc + 1), 3);

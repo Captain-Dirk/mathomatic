@@ -259,8 +259,8 @@ test_systems(void)
 	static const char	*const same[] = { "X+Y=A", "X+Y=B" };
 	static const char	*const mixed[] = { "sin(X)+Y=A", "X*exp(Y)+Y^3=B" };
 	matho_error		error;
-	matho_relation		*r, *r2, *r3;
-	const matho_expression	*e;
+	matho_relation		*r, *r2, *r3, *twice[2];
+	const matho_expression	*e, *two[2];
 	int			variables[] = { 0, 0 };
 
 	check("two linear relations", solve_system(names, sum, 2) == MATHO_OK && strcmp(result, "(A + B)/2; (A - B)/2") == 0);
@@ -290,8 +290,11 @@ test_systems(void)
 	check("relations with other variables", matho_substitute(r, 0, e, &error) == NULL && error.status == MATHO_BAD_ARGUMENT
 	    && matho_solve_system(&r2, variables, 1, &e, &error) && matho_substitute(r, 9, matho_solve(r, 0, &error), &error) == NULL
 	    && matho_substitute(NULL, 0, e, &error) == NULL && matho_substitute(r, 0, NULL, &error) == NULL);
-	check("the same variable twice", !matho_solve_system(&r, variables, 2, &e, &error) && error.status == MATHO_BAD_ARGUMENT
-	    && !matho_solve_system(&r, variables, 0, &e, &error) && !matho_solve_system(NULL, variables, 1, &e, &error));
+	twice[0] = twice[1] = r;
+	check("the same variable twice", !matho_solve_system(twice, variables, 2, two, &error) && error.status == MATHO_BAD_ARGUMENT
+	    && !matho_solve_system(&r, variables, 0, &e, &error) && !matho_solve_system(NULL, variables, 1, &e, &error)
+	    && matho_solve_system(&r, variables, 1, &e, NULL) && matho_implicit(r, 0, 0, &error) == NULL
+	    && error.status == MATHO_BAD_ARGUMENT);
 	matho_relation_free(r);
 	matho_relation_free(r2);
 }
