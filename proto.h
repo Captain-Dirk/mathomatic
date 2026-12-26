@@ -1,6 +1,6 @@
 /* Complete list of global C function prototypes for Mathomatic. */
-/* This file was created with the cproto utility by running the "./update" script. */
 /* This file is required to compile Mathomatic quietly with the -Wall compiler option. */
+/* Add a function here when it is added to the source code, or when its definition changes. */
 
 /* am.c */
 void display_startup_message(FILE *fp);

@@ -165,12 +165,6 @@ baseline tests/all.out:
 
 # BUILD MATHOMATIC
 
-# ./update updates the function prototypes in proto.h by using the cproto utility.
-# Run ./update whenever a new C function is added to the Mathomatic source code or
-# whenever a function definition is changed.
-proto.h:
-	./update # shell script
-
 $(MATHOMATIC_OBJECTS): $(INCLUDES) VERSION
 
 # To compile Mathomatic as a stand-alone executable
@@ -328,7 +322,6 @@ clean:
 distclean: clean
 	rm -f *.a */*.a
 	rm -f $(AOUT)
-	rm -f mathomatic_secure
 	rm -f *.exe
 	rm -f *.pdf
 	$(MAKE) -C primes distclean
@@ -337,8 +330,3 @@ distclean: clean
 # maintainer-clean prepares to rebuild absolutely everything.  Not recommended.
 maintainer-clean flush: distclean
 	rm -f $(MANHTML)
-	./update # shell script to update proto.h using the cproto utility.
-
-# make a clean distribution out of this directory in ~/am.zip
-zip: distclean
-	./zipsrc # shell script

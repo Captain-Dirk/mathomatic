@@ -91,7 +91,7 @@ executable file named "mathomatic". To run Mathomatic, type "./mathomatic" at
 the shell prompt. No other files are needed to run Mathomatic, so the
 executable can be copied to anywhere you like.
 
-To test most functionality, type "make test" or "./t". If no errors are
+To test most functionality, type "make test". If no errors are
 encountered, "All tests passed 100% correctly." will be displayed, along with
 the total run time. Otherwise the differences from the expected output will
 be displayed.
@@ -106,15 +106,10 @@ That allows use of the cursor keys to recall and edit previously entered and
 pushed expressions when running Mathomatic. A readline library must be
 installed to compile for and use readline.
 
-To create the compile-time secure version of Mathomatic, with readline
-functionality and no file I/O nor shelling out possible, type:
-
-	./compile.secure
-
-That will create the executable "mathomatic_secure", which can safely be used
-as a telnet application or CGI program. The run-time security option
-"mathomatic -s4" functions the same as "mathomatic_secure", so this secure
-version compilation is not ever required.
+A secure version of Mathomatic, with no file I/O nor shelling out possible,
+which can safely be used as a telnet application or CGI program, needs no
+compilation of its own: the run-time security option "mathomatic -s4" does
+that.
 
 
                                   Installation
@@ -252,8 +247,7 @@ default files in any C program, used for input, output, and displaying
 errors). This is useful when making Mathomatic available to the public
 through telnet or CGI programs. It is also useful when making ROMable or
 stand-alone code. All insecure commands and code are omitted when SECURE is
-defined. See file "compile.secure", which is the secure Mathomatic build
-script. The run-time option -s4 does the same thing and makes this special
+defined. The run-time option -s4 does the same thing and makes this special
 compilation for security unnecessary.
 
 Define TIMEOUT_SECONDS to set the maximum number of seconds Mathomatic may
