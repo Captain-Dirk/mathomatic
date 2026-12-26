@@ -13,8 +13,9 @@ and the library that are built from the files, can be used under the terms
 of the LGPL only. The parts of this fork can be taken from there and used
 by themselves under the license below. Entirely its own are lib/lib.c,
 lib/mathomatic.h, lib/mathomatic.3, tests/lib_test.c, tests/score_test.c,
-tests/lib_test.sh, tests/codegen_test.sh, README.md and CHANGELOG.md; in the
-other files it is what the history of the repository shows as added.
+tests/lib_test.sh, tests/codegen_test.sh, tests/compare, README.md,
+CHANGELOG.md and TESTING.md; in the other files it is what the history of
+the repository shows as added.
 
 
 Zero-Clause BSD
