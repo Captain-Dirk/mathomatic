@@ -87,6 +87,7 @@ extern double		epsilon;
 
 extern const char	prog_name[];
 extern char		*var_names[MAX_VAR_NAMES];
+extern char		var_positive[MAX_VAR_NAMES];
 extern char		var_str[MAX_VAR_LEN+80];
 extern char		prompt_str[MAX_PROMPT_LEN];
 #if	!SECURE

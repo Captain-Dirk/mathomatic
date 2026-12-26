@@ -31,6 +31,7 @@ struct matho_expression {
 struct matho_relation {
 	int			n_names;
 	char			**names;	/* variable i is the Mathomatic variable VAR_OFFSET + i */
+	char			*positive;	/* true for those that are, see matho_positive() */
 	token_type		*left, *right;
 	int			n_left, n_right;
 	matho_expression	*newest;	/* list of all expressions made from this */
@@ -315,6 +316,7 @@ parse_task (void *argument)
 	for (n = 0; var_names[n]; n++)
 		;
 	r->names = (char **) allocate((n + 1) * sizeof(char *));
+	r->positive = (char *) allocate(n + 1);
 	for (i = 0; i < n; i++) {
 		r->names[i] = copy_string(var_names[i], strlen(var_names[i]));
 		r->n_names++;
@@ -376,6 +378,7 @@ matho_relation_free (matho_relation *relation)
 	for (i = 0; i < relation->n_names; i++)
 		free(relation->names[i]);
 	free(relation->names);
+	free(relation->positive);
 	free(relation->left);
 	free(relation->right);
 	free(relation);
@@ -393,6 +396,13 @@ matho_variable_name (const matho_relation *relation, int variable)
 	if (variable < 0 || variable >= matho_variable_count(relation))
 		return NULL;
 	return relation->names[variable];
+}
+
+EXPORT void
+matho_positive (matho_relation *relation, int variable, int positive)
+{
+	if (variable >= 0 && variable < matho_variable_count(relation))
+		relation->positive[variable] = (positive != 0);
 }
 
 EXPORT int
@@ -418,12 +428,22 @@ typedef struct {
 /*
  * Copy the relation to a new equation space and return its number.
  */
+static void
+load_variables (const matho_relation *relation)
+{
+	int	i;
+
+	load_names((const char *const *) relation->names, relation->n_names);
+	for (i = 0; i < relation->n_names; i++)
+		set_positive_var(VAR_OFFSET + i, relation->positive[i]);
+}
+
 static int
 load_relation (const matho_relation *relation)
 {
 	int	en;
 
-	load_names((const char *const *) relation->names, relation->n_names);
+	load_variables(relation);
 	en = next_espace();
 	load_side(lhs[en], &n_lhs[en], relation->left, relation->n_left);
 	load_side(rhs[en], &n_rhs[en], relation->right, relation->n_right);
@@ -531,7 +551,7 @@ derivative_task (void *argument)
 	a->relation = a->expression->relation;
 	if (a->variable < 0 || a->variable >= a->relation->n_names)
 		fail(MATHO_BAD_ARGUMENT, "There is no such variable.");
-	load_names((const char *const *) a->relation->names, a->relation->n_names);
+	load_variables(a->relation);
 	en = next_espace();
 	load_side(lhs[en], &n_lhs[en], a->expression->tokens, a->expression->n_tokens);
 	if (!differentiate(lhs[en], &n_lhs[en], VAR_OFFSET + a->variable))

@@ -108,6 +108,7 @@ double		epsilon		= 0.00000000000005;	/* for ignoring larger, accumulated round-o
 /* string variables */
 char const	prog_name[] = "mathomatic";	/* name of this program */
 char		*var_names[MAX_VAR_NAMES];	/* index for storage of variable name strings */
+char		var_positive[MAX_VAR_NAMES];	/* true for the variables that are known to be positive */
 char		var_str[MAX_VAR_LEN+80];	/* temp storage for listing a variable name */
 char		prompt_str[MAX_PROMPT_LEN];	/* temp storage for the prompt string */
 #if	!SECURE

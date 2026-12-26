@@ -166,6 +166,10 @@ operand(void)
 			return logl(r);
 		if (strcmp(name, "exp") == 0)
 			return expl(r);
+		if (strcmp(name, "cos") == 0)		/* these two are in the roots of a cubic */
+			return cosl(r);
+		if (strcmp(name, "acos") == 0)
+			return acosl(r);
 		fprintf(stderr, "can't evaluate function: %s\n", name);
 		exit(2);
 	}
@@ -408,8 +412,9 @@ solve(const char *relation, const char *variable, const char *left)
 		}
 	}
 	for (j = 0; j < n_roots; j++) {
-/* Some are right only in a small range, look for it at points with the wanted root known: */
-		for (k = 0; k < 1000 && good[j] == 0 && bad[j] >= 4 && left; k++) {
+/* Some are right only in a small range, or for few of the signs that the variables can have, */
+/* look for it at points with the wanted root known: */
+		for (k = 0; k < 20000 && good[j] == 0 && bad[j] >= 4 && left; k++) {
 			for (i = 0; i < n_names; i++)
 				values[i] = (real) (double) sample(k);
 			wanted = values[v];

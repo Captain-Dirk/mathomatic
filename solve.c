@@ -1336,67 +1336,88 @@ keeps_sign (double d)
 }
 
 /*
- * Split the logarithms with variable "v", so that the relation stays real for the same values:
- * a constant factor off, like ln(-2*a) into ln(2)+ln(-1*a), ln(1/a) into -ln(a), and ln(a^k) into k*ln(a),
- * unless k is an even power. Other factors stay together, because ln(a*b) is not ln(a)+ln(b) if both are negative.
+ * Split the logarithms with variable "v", or all of them if that is 0, so that the relation stays real for
+ * the same values: a constant factor off, like ln(-2*a) into ln(2)+ln(-1*a), ln(1/a) into -ln(a), and ln(a^k)
+ * into k*ln(a), unless k is an even power. Other factors stay together, because ln(a*b) is not ln(a)+ln(b)
+ * if both are negative. For factors that are known to be positive, see is_positive(), this is no matter:
+ * each gets a logarithm of its own, and so does its base if it is an even power.
  *
  * Return true if something was split.
  */
-static int
+int
 split_logarithms (long v, token_type *p, int *np)
 {
 	part_type	factors[MAX_PARTS];
+	char		kinds[MAX_PARTS];	/* of the factors: 0 a number, 1 known to be positive, 2 any other */
 	double		c;
-	int		i, j, k, n, start, end, loc, others, first, level, count = 0, modified = false;
+	int		i, j, k, n, start, end, loc, others, positives, first, level, count = 0, modified = false;
 
 	for (i = 1; i < *np; i += 2) {
-		if (p[i].token.operatr != LOGARITHM || !get_operands(p, *np, i, &start, &end) || !found_var(&p[start], i - start, v))
+		if (p[i].token.operatr != LOGARITHM || !get_operands(p, *np, i, &start, &end)
+		    || (v && !found_var(&p[start], i - start, v)))
 			continue;
 		n = 0;
 		put_constant(scratch, &n, 0.0, 1);
 		k = split_parts(p, start, i, TIMES, DIVIDE, factors);
 		if (k > 1) {
-			for (j = others = 0, first = -1, c = 1.0; j < k; j++) {
+			for (j = others = positives = 0, first = -1, c = 1.0; j < k; j++) {
+				kinds[j] = 0;
 				if (factors[j].end == factors[j].start + 1 && p[factors[j].start].kind == CONSTANT) {
 					c = (factors[j].op == DIVIDE) ? c / p[factors[j].start].token.constant : c * p[factors[j].start].token.constant;
+				} else if (is_positive(&p[factors[j].start], factors[j].end - factors[j].start)) {
+					kinds[j] = 1;
+					positives += (factors[j].op == DIVIDE) ? 2 : 1;		/* 1/a is something to split */
 				} else {
+					kinds[j] = 2;
 					others++;
 					first = (first < 0) ? j : first;
 				}
 			}
-			if (fabs(c) == 1.0 && (others > 1 || factors[first].op != DIVIDE))
+			if (others == 0 && (c < 0.0 || (fabs(c) == 1.0 && positives < 2)))
+				continue;	/* never real, or a single factor */
+			if (fabs(c) == 1.0 && positives == 0 && (others > 1 || factors[first].op != DIVIDE))
 				continue;	/* nothing to split, like ln(-1*a) or ln(a*b) */
 			if (fabs(c) != 1.0) {
 				put_operator(scratch, &n, PLUS, 1);
 				put_constant(scratch, &n, fabs(c), 3);
 				put_operation(scratch, &n, LOGARITHM, 1.0, 2);
 			}
-			put_operator(scratch, &n, (others == 1 && factors[first].op == DIVIDE) ? MINUS : PLUS, 1);
-			level = 3;
-			if (c < 0.0) {
-				put_constant(scratch, &n, -1.0, 3);
-				put_operator(scratch, &n, TIMES, 3);
-				level = 4;
-			}
-			for (j = first; j < k; j++) {
-				if (factors[j].end == factors[j].start + 1 && p[factors[j].start].kind == CONSTANT)
-					continue;
-				if (others == 1) {
-					put_expression(scratch, &n, &p[factors[j].start], factors[j].end - factors[j].start, level);
-					break;
+			for (j = 0; j < k; j++) {
+				if (kinds[j] == 1) {
+					put_operator(scratch, &n, (factors[j].op == DIVIDE) ? MINUS : PLUS, 1);
+					put_expression(scratch, &n, &p[factors[j].start], factors[j].end - factors[j].start, 3);
+					put_operation(scratch, &n, LOGARITHM, 1.0, 2);
 				}
-				if (j == first && factors[j].op == DIVIDE)
-					put_constant(scratch, &n, 1.0, level);
-				if (j != first || factors[j].op == DIVIDE)
-					put_operator(scratch, &n, factors[j].op, level);
-				put_expression(scratch, &n, &p[factors[j].start], factors[j].end - factors[j].start, level + 1);
 			}
-			put_operation(scratch, &n, LOGARITHM, 1.0, 2);
+			if (others) {
+				put_operator(scratch, &n, (others == 1 && factors[first].op == DIVIDE) ? MINUS : PLUS, 1);
+				level = 3;
+				if (c < 0.0) {
+					put_constant(scratch, &n, -1.0, 3);
+					put_operator(scratch, &n, TIMES, 3);
+					level = 4;
+				}
+				for (j = first; j < k; j++) {
+					if (kinds[j] != 2)
+						continue;
+					if (others == 1) {
+						put_expression(scratch, &n, &p[factors[j].start], factors[j].end - factors[j].start, level);
+						break;
+					}
+					if (j == first && factors[j].op == DIVIDE)
+						put_constant(scratch, &n, 1.0, level);
+					if (j != first || factors[j].op == DIVIDE)
+						put_operator(scratch, &n, factors[j].op, level);
+					put_expression(scratch, &n, &p[factors[j].start], factors[j].end - factors[j].start, level + 1);
+				}
+				put_operation(scratch, &n, LOGARITHM, 1.0, 2);
+			}
 			start = factors[0].start;
 		} else {
 			loc = outer_operator(p, start, i);
 			if (loc == 0 || p[loc].token.operatr != POWER || found_var(&p[loc+1], i - (loc + 1), v)
-			    || (i == loc + 2 && p[loc+1].kind == CONSTANT && !keeps_sign(p[loc+1].token.constant)))
+			    || (i == loc + 2 && p[loc+1].kind == CONSTANT && !keeps_sign(p[loc+1].token.constant)
+			    && !is_positive(&p[start], loc - start)))
 				continue;
 			put_operator(scratch, &n, PLUS, 1);
 			put_expression(scratch, &n, &p[loc+1], i - (loc + 1), 3);
@@ -3952,7 +3973,7 @@ next_sample (sampler_type *s)
 				break;
 			}
 			s->seed = (s->seed * 1103515245UL + 12345UL) & 0x7fffffffUL;
-			if ((k & 1) && ((s->seed >> 16) & 1))
+			if ((k & 1) && ((s->seed >> 16) & 1) && !is_positive_var(s->values[i].v))
 				d = -d;
 			if (is_integer_var(s->values[i].v))
 				d = ceil(d);
@@ -3964,7 +3985,7 @@ next_sample (sampler_type *s)
 		if (s->given && (k & 2)) {
 			given = eval_expr(s->given_p, s->given_n, s->values, s->n_values);
 			s->work += s->given_n;
-			if (!isfinite(given.value))
+			if (!isfinite(given.value) || (given.value <= 0.0 && is_positive_var(s->values[s->given].v)))
 				continue;
 			s->values[s->given].d.value = given.value;
 			s->wanted = s->values[0].d.value;
@@ -4308,8 +4329,10 @@ check_roots (attempt_type *a)
 	root_type	tmp;
 	int		n_roots = a->n_roots;
 	int		i, j, n, hit, trusted, real, points;
+	int		outside[MAX_ROOTS];	/* number of points at which a root is negative, but the variable is not */
 	double		wanted;
 
+	memset(outside, 0, sizeof(outside));
 	trusted = is_solved_for(a->en, a->v);	/* only simplified */
 	a->n_roots = 0;
 	s.n_values = 0;
@@ -4371,6 +4394,10 @@ check_roots (attempt_type *a)
 		for (i = 0; i < n_roots; i++) {
 			if (!isfinite(root[i].value))
 				continue;	/* no real solution at this point */
+			if (root[i].value < -8.0 * root[i].error && is_positive_var(a->v)) {	/* 0 may be a tiny number */
+				outside[i]++;
+				continue;
+			}
 			s.work += n_lhs[a->en] + n_rhs[a->en];
 			switch (test_root(a->en, root[i], s.values, s.n_values)) {
 			case ROOT_HOLDS:
@@ -4401,11 +4428,11 @@ check_roots (attempt_type *a)
 		if (found_var(rhs[roots[i].en], n_rhs[roots[i].en], IMAGINARY)
 		    || exp_contains_infinity(rhs[roots[i].en], n_rhs[roots[i].en]))
 			roots[i].lost++;
-		roots[i].conditional = (roots[i].failed || roots[i].not_real || roots[i].lost);
+		roots[i].conditional = (roots[i].failed || roots[i].not_real || roots[i].lost || outside[i]);
 		for (j = 0; j < i && !(same[j][i] && compared[j][i]); j++)
 			;
 /* With large numbers, a false root might pass because it makes no difference, so it must have been wanted once: */
-		if (j < i || (roots[i].strict && roots[i].failed)
+		if (j < i || (roots[i].strict && roots[i].failed) || (outside[i] && roots[i].passed + roots[i].likely == 0)
 		    || !(trusted || (roots[i].passed >= ROOT_PASSES && (!s.given || !roots[i].failed || roots[i].found))
 		    || (roots[i].failed == 0 && roots[i].passed + roots[i].likely >= ROOT_PASSES))) {
 			n_lhs[roots[i].en] = 0;
@@ -4715,6 +4742,9 @@ find_roots (int en, long v, root_type *roots)
 	unsigned long	start = work_done;
 	int		too_large;
 
+/* What is in a logarithm has to be positive for the equation to be real, so this is no assumption: */
+	while (infer_positive(lhs[en], n_lhs[en]) | infer_positive(rhs[en], n_rhs[en]))
+		;
 /* First without simplifying the solution, which might take much longer. All else is only to get a better one. */
 	start_attempt(&best, en, v, false);
 	best.raw = true;

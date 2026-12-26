@@ -472,6 +472,7 @@ clear_all(void)
 	}
 /* reset everything to a known state */
 	CLEAR_ARRAY(sign_array);
+	CLEAR_ARRAY(var_positive);
 	init_gvars();
 }
 
@@ -639,6 +640,102 @@ solved_equation (int i)
 	if (found_var(rhs[i], n_rhs[i], lhs[i][0].token.variable))
 		return false;
 	return true;
+}
+
+/*
+ * Return true if a variable is known to be positive: e and pi, and those of set_positive_var().
+ */
+int
+is_positive_var (long v)
+{
+	if (v == V_E || v == V_PI)
+		return true;
+	return v >= VAR_OFFSET && v < VAR_OFFSET + MAX_VAR_NAMES && var_positive[v - VAR_OFFSET];
+}
+
+void
+set_positive_var (long v, int positive)
+{
+	if (v >= VAR_OFFSET && v < VAR_OFFSET + MAX_VAR_NAMES)
+		var_positive[v - VAR_OFFSET] = (positive != 0);
+}
+
+/*
+ * Return true if an expression is certainly positive wherever it is real: a sum, product or quotient of
+ * positive numbers and variables, or a power of one of these, like e^x.
+ */
+int
+is_positive (token_type *p, int n)
+{
+	int	i, start, level;
+
+	if (n == 1)
+		return (p->kind == CONSTANT) ? (p->token.constant > 0.0) : (p->kind == VARIABLE && is_positive_var(p->token.variable));
+	level = min_level(p, n);
+	for (i = 1, start = 0; i <= n; i += 2) {
+		if (i < n && p[i].level > level)
+			continue;
+		if (!is_positive(&p[start], i - start))
+			return false;
+		if (i >= n)
+			break;
+		switch (p[i].token.operatr) {
+		case PLUS:
+		case TIMES:
+		case DIVIDE:
+			break;
+		case POWER:
+			return true;		/* of a positive number, whatever the exponent is */
+		default:
+			return false;
+		}
+		start = i + 1;
+	}
+	return true;
+}
+
+/*
+ * Mark the variables as positive that have to be for an expression to be real: those that are the only thing
+ * in a logarithm that is not known to be positive, like b in ln(b), ln(2/b), or ln(a*b^3) for a positive a.
+ *
+ * Return true if there are new ones.
+ */
+int
+infer_positive (token_type *p, int n)
+{
+	part_type	factors[MAX_PARTS];
+	double		numerator, denominator;
+	long		v;
+	int		i, j, k, start, end, loc, found, any = false;
+
+	do {
+		found = false;
+		for (i = 1; i < n; i += 2) {
+			if (p[i].token.operatr != LOGARITHM || !get_operands(p, n, i, &start, &end))
+				continue;
+			k = split_parts(p, start, i, TIMES, DIVIDE, factors);
+			for (j = 0, v = 0; j < k; j++) {
+				start = factors[j].start;
+				end = factors[j].end;
+				if (is_positive(&p[start], end - start))
+					continue;
+				loc = outer_operator(p, start, end);
+/* an odd power has the sign of its base */
+				if (loc == start + 1 && loc == end - 2 && p[loc].token.operatr == POWER && p[loc+1].kind == CONSTANT
+				    && f_to_fraction(p[loc+1].token.constant, &numerator, &denominator) && fmod(numerator, 2.0) != 0.0)
+					end = start + 1;
+				if (v || end != start + 1 || p[start].kind != VARIABLE || p[start].token.variable < VAR_OFFSET
+				    || (p[start].token.variable & VAR_MASK) != p[start].token.variable)
+					break;
+				v = p[start].token.variable;
+			}
+			if (j >= k && v) {
+				set_positive_var(v, true);
+				found = any = true;
+			}
+		}
+	} while (found);
+	return any;
 }
 
 /*

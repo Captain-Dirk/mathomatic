@@ -59,11 +59,29 @@ find(const matho_relation *r, const char *variable)
  * Solve a relation, and set result[] to all roots or the error message.
  * Conditional roots get a "?".
  */
+static const char	*positive;	/* names of the variables that are positive, with a blank after each */
+
+static matho_relation *
+new_relation(const char *relation, matho_error *error)
+{
+	matho_relation	*r = matho_relation_new(relation, NULL, error);
+	const char	*cp;
+	char		name[100];
+	int		i;
+
+	for (i = 0; positive && i < matho_variable_count(r); i++) {
+		snprintf(name, sizeof(name), "%s ", matho_variable_name(r, i));
+		cp = strstr(positive, name);
+		matho_positive(r, i, cp && (cp == positive || cp[-1] == ' '));
+	}
+	return r;
+}
+
 static matho_status
 solve(const char *relation, const char *variable)
 {
 	matho_error		error;
-	matho_relation		*r = matho_relation_new(relation, NULL, &error);
+	matho_relation		*r = new_relation(relation, &error);
 	const matho_expression	*e;
 
 	result[0] = '\0';
@@ -81,6 +99,8 @@ solve(const char *relation, const char *variable)
 	matho_relation_free(r);
 	return error.status;
 }
+
+static const double	bond[] = { 102.77509103322713, 5.0, 0.0 };	/* price, coupon and yield of test_solving() */
 
 static void
 expect(const char *relation, const char *variable, const char *expected)
@@ -135,7 +155,7 @@ static void
 expect_value(const char *relation, const char *variable, const double *x, double expected)
 {
 	matho_error		error;
-	matho_relation		*r = matho_relation_new(relation, NULL, &error);
+	matho_relation		*r = new_relation(relation, &error);
 	const matho_expression	*e = matho_solve(r, find(r, variable), &error);
 	double			d = matho_value(e, x);
 	char			name[500];
@@ -477,7 +497,7 @@ main(void)
 	expect("Y=LN(EXP(X))", "X", "Y");
 	expect("Y=ln (X)*exp  (2)", "X", "e^(Y/e^2)");
 	expect("Y=ln*exp (X)+exp", "ln", "(Y - exp)/e^X");
-	expect("Y=exp(2*ln(X))", "Y", "X^2 ?");
+	expect("Y=exp(2*ln(X))", "Y", "X^2");		/* X is positive, or this is not real */
 	expect("Y=CBRT(X)", "X", "Y^3");
 	expect("Y=sqrt(X)", "X", "Y^2 ?");
 	expect("Y=abs(X)*ln(1)", "Y", "0");
@@ -547,7 +567,44 @@ main(void)
 	expect("X-5*X^(1/2)+6=0", "X", "9; 4");
 	expect("7-5*X^(1/2)-7*X+5*X^(3/2)=0", "X", "49/25; 1");
 	expect("98-98*X^(1/2)-2*X+2*X^(3/2)=0", "X", "1; 49");
-	expect_status("X^3+A*X+1=0", "X", MATHO_UNSOLVED);	/* one real root or three, depending on A */
+/* One real root or three, depending on A: the roots of the formula that does not apply are not real. */
+	expect("X^3+A*X+1=0", "X", "2*((A^2)^(1/4))*cos((acos(-3*(3^(1/2))/(2*((A^2)^(3/4)))) - (4*pi))/3)*(3^(1/2))/3 ?; "
+	    "2*((A^2)^(1/4))*cos((acos(-3*(3^(1/2))/(2*((A^2)^(3/4)))) - (2*pi))/3)*(3^(1/2))/3 ?; "
+	    "2*((A^2)^(1/4))*cos(acos(-3*(3^(1/2))/(2*((A^2)^(3/4))))/3)*(3^(1/2))/3 ?; "
+	    "(((((1/4) + (A^3/27))^(1/2)) - (1/2))^(1/3)) - (((1/2) + (((1/4) + (A^3/27))^(1/2)))^(1/3))");
+	expect("Y=X^3+A*X^2", "X", "(((Y/2) - (A^3/27) + ((((729*Y^2) - (108*Y*A^3))^(1/2))/54))^(1/3)) + (((Y/2) - (A^3/27) - ((((729*Y^2) - (108*Y*A^3))^(1/2))/54))^(1/3)) - (A/3); "
+	    "((2*((A^4)^(1/4))*cos(acos((3^(1/2))*((9/A^12)^(1/4))*((9*Y/2) - (A^3/3)))/3)) - A)/3; "
+	    "((2*((A^4)^(1/4))*cos((acos((3^(1/2))*((9/A^12)^(1/4))*((9*Y/2) - (A^3/3))) - (4*pi))/3)) - A)/3; "
+	    "((2*((A^4)^(1/4))*cos((acos((3^(1/2))*((9/A^12)^(1/4))*((9*Y/2) - (A^3/3))) - (2*pi))/3)) - A)/3");
+/* Variables that are known to be positive: */
+	positive = "X ";
+	expect("X^2=A", "X", "A^(1/2)");
+	expect("Y=(X^2)^(1/2)+(X^4)^(1/4)", "Y", "2*X");
+	expect("Y=A*ln(X^2)-3*ln(X*B)", "X", "1/(e^((Y + (3*ln(B)))/(3 - (2*A)))) ?");	/* B is positive, too, or this is not real */
+	expect("Y=X-A", "X", "A + Y ?");
+	expect_status("X=-A^2-1", "X", MATHO_UNSOLVED);		/* never positive */
+	expect_status("X^2=-4", "X", MATHO_UNSOLVED);
+	positive = "A ";
+	expect("Y=(A^2*X)^(1/2)", "Y", "A*(X^(1/2))");
+	expect("X^3+A*X+1=0", "X", "(((((1/4) + (A^3/27))^(1/2)) - (1/2))^(1/3)) - (((1/2) + (((1/4) + (A^3/27))^(1/2)))^(1/3))");
+	positive = "C P ";			/* then there is one yield for the price of a bond */
+	expect("P=C/(1+Y)+C/(1+Y)^2+(100+C)/(1+Y)^3", "Y", "(((((P^2*((C/2) + 50)) + (P*((9*C^2) + (((729*((P*(100 + C))^2)) + (P*((378*C^3) + (48600*C^2))) + (81*C^4) + (10800*C^3))^(1/2)))/54) + (C^3/27))^(1/3)) "
+	    "+ (((P^2*((C/2) + 50)) + (P*((9*C^2) - (((729*((P*(100 + C))^2)) + (P*((378*C^3) + (48600*C^2))) + (81*C^4) + (10800*C^3))^(1/2)))/54) + (C^3/27))^(1/3)) + (C/3))/P) - 1");
+	{
+		matho_error	error;
+		matho_relation	*r = new_relation("P=C/(1+Y)+C/(1+Y)^2+(100+C)/(1+Y)^3", &error);
+		double		d = matho_value(matho_solve(r, 2, &error), bond);
+
+		snprintf(result, sizeof(result), "%.17g", d);
+		check("the yield of a bond with a price of 102.775 and a coupon of 5 is 0.04", fabs(d - 0.04) <= 1e-10);
+		matho_relation_free(r);
+	}
+	positive = NULL;
+	expect("X^2=A", "X", "A^(1/2); -1*(A^(1/2))");
+/* What is in a logarithm is positive anyway: */
+	expect("Y=ln(X^2)+A*ln(2*X)", "X", "e^((Y - (A*ln(2)))/(2 + A))");
+	expect("Y=(A+B)*ln(X^2)+B*ln(1/X)", "X", "e^(Y/((2*A) + B))");
+	expect("Y=ln(X)+(X^2)^(1/2)", "Y", "ln(X) + X");
 /* The quartic formula, for numbers as coefficients: */
 	expect("X^4+4*X^3+2*X^2-4*X-2=0", "X",
 	    "((2 + (3^(1/2)))^(1/2)) - 1; -1*(((2 - (3^(1/2)))^(1/2)) + 1); ((2 - (3^(1/2)))^(1/2)) - 1; -1*(((2 + (3^(1/2)))^(1/2)) + 1)");

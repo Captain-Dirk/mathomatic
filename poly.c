@@ -3784,7 +3784,8 @@ rf_square_free (rf_poly f, int v, rf_poly *out, int max_out)
 
 typedef struct {		/* a cubic in v, as t^3+p*t+q with v = t-shift */
 	rf_frac	p, q, shift;
-	int	kinds;		/* 1 for Cardano's formula, 2 for the three roots with cosines, 4 for a cube root, 0 if not known */
+	int	kinds;		/* 1 for Cardano's formula, 2 for the three roots with cosines, 3 for both, 4 for a cube root */
+	int	numbers;	/* true if p and q are numbers */
 } rf_cubic;
 
 typedef struct {		/* a quartic in v, as t^4+p*t^2+q*t+r with v = t-shift */
@@ -3824,29 +3825,73 @@ rf_frac_value (rf_frac f, double *dp)
 }
 
 /*
- * The depressed form of the cubic f in v, and which formula gives its real roots.
+ * Return the sign of a polynomial if it is known, which is so if all that is in it is known to be positive,
+ * see is_positive(), and all coefficients have the same sign: 1 or -1, and 0 for the polynomial 0. Otherwise 2.
+ */
+static int
+rf_sign (rf_poly a)
+{
+	int	i, k;
+
+	if (a.n == 0)
+		return 0;
+	for (i = 0; i < a.n; i++) {
+		if ((a.t[i].c < 0) != (a.t[0].c < 0))
+			return 2;
+		for (k = 0; k < rf_nv; k++) {
+			if (a.t[i].e[k] && !is_positive(rf_atoms[k].p, rf_atoms[k].n))
+				return 2;
+		}
+	}
+	return (a.t[0].c < 0) ? -1 : 1;
+}
+
+static int
+rf_frac_sign (rf_frac f)
+{
+	int	num = rf_sign(f.num), den = rf_sign(f.den);
+
+	return (num == 2 || den == 2) ? 2 : num * den;
+}
+
+/*
+ * The depressed form of a cubic, and which formula gives its real roots.
  * The sign of q^2/4+p^3/27 decides: one real root if it is positive, which it always is if p is, three if it is negative.
- * If that depends on other variables, the formula is not used: the roots of the one that doesn't apply
- * are not real, and the checks of the roots might not find the values where the other one does.
+ * If that depends on other variables, it is both: the roots of the formula that doesn't apply are not real,
+ * and the caller finds out which are at the points where it checks the roots. If the other formula never applies there,
+ * its roots are missing.
  */
 static void
 rf_depress (rf_frac b, rf_frac c, rf_frac d, rf_cubic *cp)	/* t^3 + b*t^2 + c*t + d */
 {
-	double	p, q;
+	jmp_buf		save_jmp;
+	double		p, q;
+	volatile int	sign;
+	int		no_gcd;
 
 	cp->shift = rf_frac_scale(b, 1, 3);
 	cp->p = rf_frac_add(c, rf_frac_scale(rf_frac_mul(b, b), 1, 3), -1);
 	cp->q = rf_frac_add(rf_frac_add(rf_frac_scale(rf_frac_power(b, 3), 2, 27), rf_frac_scale(rf_frac_mul(b, c), 1, 3), -1), d, 1);
-	if (!rf_frac_value(cp->p, &p))
-		cp->kinds = 0;
-	else if (p == 0.0)
+	cp->numbers = (rf_frac_value(cp->p, &p) && rf_frac_value(cp->q, &q));
+	sign = rf_frac_sign(cp->p);
+	if (sign == 0) {
 		cp->kinds = 4;
-	else if (p > 0.0)
+	} else if (sign == 1) {
 		cp->kinds = 1;
-	else if (!rf_frac_value(cp->q, &q))
-		cp->kinds = 0;
-	else
+	} else if (cp->numbers) {
 		cp->kinds = (q * q / 4.0 + p * p * p / 27.0 > 0.0) ? 1 : 2;
+	} else {
+/* The common factors of this fraction do not matter, and finding them fails with several variables: */
+		blt(save_jmp, rf_jmp, sizeof(rf_jmp));
+		no_gcd = rf_no_gcd;
+		rf_no_gcd = true;
+		sign = 2;
+		if (setjmp(rf_jmp) == 0)
+			sign = rf_frac_sign(rf_frac_add(rf_frac_scale(rf_frac_power(cp->q, 2), 1, 4), rf_frac_scale(rf_frac_power(cp->p, 3), 1, 27), 1));
+		rf_no_gcd = no_gcd;
+		blt(rf_jmp, save_jmp, sizeof(rf_jmp));
+		cp->kinds = (sign == 2) ? 3 : (sign == 1) ? 1 : 2;
+	}
 }
 
 static void
@@ -3874,13 +3919,24 @@ rf_put_cubic_root (token_type *equation, int *np, rf_cubic *cp, int k, int level
 
 	if (k < 0) {
 		s = rf_frac_scale(cp->q, -1, 2);
-		r = rf_frac_add(rf_frac_scale(rf_frac_power(cp->q, 2), 1, 4), rf_frac_scale(rf_frac_power(cp->p, 3), 1, 27), 1);
+		if (cp->numbers)
+			r = rf_frac_add(rf_frac_scale(rf_frac_power(cp->q, 2), 1, 4), rf_frac_scale(rf_frac_power(cp->p, 3), 1, 27), 1);
 		for (i = 0; i < 2; i++) {
 			if (i)
 				put_operator(equation, np, PLUS, level);
 			rf_put_frac(equation, np, s, level + 3);
 			put_operator(equation, np, i ? MINUS : PLUS, level + 2);
-			rf_put_frac(equation, np, r, level + 4);
+			if (cp->numbers) {
+				rf_put_frac(equation, np, r, level + 4);
+			} else {		/* as it is, the sum of these fractions can be too much to calculate */
+				rf_put_frac(equation, np, cp->q, level + 7);
+				put_operation(equation, np, POWER, 2.0, level + 6);
+				put_operation(equation, np, DIVIDE, 4.0, level + 5);
+				put_operator(equation, np, PLUS, level + 4);
+				rf_put_frac(equation, np, cp->p, level + 7);
+				put_operation(equation, np, POWER, 3.0, level + 6);
+				put_operation(equation, np, DIVIDE, 27.0, level + 5);
+			}
 			put_operation(equation, np, POWER, 0.5, level + 3);
 			put_operator(equation, np, POWER, level + 1);
 			put_constant(equation, np, 1.0, level + 2);
@@ -3889,13 +3945,33 @@ rf_put_cubic_root (token_type *equation, int *np, rf_cubic *cp, int k, int level
 	} else if (k < 3) {
 		put_constant(equation, np, 2.0, level + 1);
 		put_operator(equation, np, TIMES, level + 1);
-		rf_put_frac(equation, np, rf_frac_scale(cp->p, -1, 3), level + 3);
-		put_operation(equation, np, POWER, 0.5, level + 2);
-		put_operator(equation, np, TIMES, level + 1);
-		rf_put_frac(equation, np, rf_frac_divide(rf_frac_scale(cp->q, 3, 2), cp->p), level + 7);
-		put_operator(equation, np, TIMES, level + 6);
-		rf_put_frac(equation, np, rf_frac_divide(rf_frac_constant(-3, 1), cp->p), level + 8);
-		put_operation(equation, np, POWER, 0.5, level + 7);
+		if (!cp->numbers) {
+/* If p is not a number, simplifying takes the sign out of (-p)^(1/2) in some cases, and nothing is real then. */
+/* So this is with (p^2)^(1/2) instead, which is the same where these are roots, as p is negative there: */
+/* 2*((p^2)^(1/2)/3)^(1/2)*cos(acos(-3*3^(1/2)/2*q/(p^2)^(3/4))/3 - 2*pi*k/3). */
+			rf_put_frac(equation, np, rf_frac_mul(cp->p, cp->p), level + 5);
+			put_operation(equation, np, POWER, 0.5, level + 4);
+			put_operation(equation, np, DIVIDE, 3.0, level + 3);
+			put_operation(equation, np, POWER, 0.5, level + 2);
+			put_operator(equation, np, TIMES, level + 1);
+			put_constant(equation, np, -1.5, level + 6);
+			put_operator(equation, np, TIMES, level + 6);
+			put_constant(equation, np, 3.0, level + 7);
+			put_operation(equation, np, POWER, 0.5, level + 7);
+			put_operator(equation, np, TIMES, level + 6);
+			rf_put_frac(equation, np, cp->q, level + 7);
+			put_operator(equation, np, DIVIDE, level + 6);
+			rf_put_frac(equation, np, rf_frac_mul(cp->p, cp->p), level + 8);
+			put_operation(equation, np, POWER, 0.75, level + 7);
+		} else {
+			rf_put_frac(equation, np, rf_frac_scale(cp->p, -1, 3), level + 3);
+			put_operation(equation, np, POWER, 0.5, level + 2);
+			put_operator(equation, np, TIMES, level + 1);
+			rf_put_frac(equation, np, rf_frac_divide(rf_frac_scale(cp->q, 3, 2), cp->p), level + 7);
+			put_operator(equation, np, TIMES, level + 6);
+			rf_put_frac(equation, np, rf_frac_divide(rf_frac_constant(-3, 1), cp->p), level + 8);
+			put_operation(equation, np, POWER, 0.5, level + 7);
+		}
 		put_operation(equation, np, ARCCOSINE, 1.0, level + 5);
 		put_operation(equation, np, DIVIDE, 3.0, level + 4);
 		if (k > 0) {
@@ -3956,7 +4032,7 @@ rf_depress_quartic (rf_poly f, int v, rf_quartic *qp)
 	}
 	rf_depress(qp->p, rf_frac_add(rf_frac_scale(rf_frac_mul(qp->p, qp->p), 1, 4), qp->r, -1),
 	    rf_frac_scale(rf_frac_mul(qp->q, qp->q), -1, 8), &qp->m);
-	if (qp->m.kinds == 0 || !rf_frac_value(qp->m.p, &mp) || !rf_frac_value(qp->m.q, &mq) || !rf_frac_value(qp->m.shift, &shift))
+	if (!rf_frac_value(qp->m.p, &mp) || !rf_frac_value(qp->m.q, &mq) || !rf_frac_value(qp->m.shift, &shift))
 		return false;
 	if (qp->m.kinds & 1) {
 		qp->k = -1;
@@ -4158,8 +4234,6 @@ polynomial_factors (token_type *p, int n, long v, int *ens, int max_factors)
 		rf_depress(rf_frac_divide(rf_from_poly(rf_coefficient(out[i], kv, 2)), lead),
 		    rf_frac_divide(rf_from_poly(rf_coefficient(out[i], kv, 1)), lead),
 		    rf_frac_divide(rf_from_poly(rf_coefficient(out[i], kv, 0)), lead), item.cubic);
-		if (item.cubic->kinds == 0)
-			return 0;
 		for (item.k = -1; item.k <= 3; item.k++) {
 			if ((item.k < 0 && !(item.cubic->kinds & 1)) || (item.k >= 0 && item.k < 3 && !(item.cubic->kinds & 2))
 			    || (item.k == 3 && item.cubic->kinds != 4))

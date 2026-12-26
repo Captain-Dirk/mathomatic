@@ -1802,9 +1802,12 @@ simp_pp (token_type *equation, int *np)
 		for (j = i + 2; j < *np; j += 2) {
 			jlevel = equation[j].level;
 			if (jlevel == ilevel - 1 && equation[j].token.operatr == POWER) {
+				for (k = i - 1; k > 0 && equation[k-1].level >= ilevel; k--)
+					;
 				if (!symb_flag && !(equation[i-1].level == ilevel
 				    && ((equation[i-1].kind == CONSTANT && equation[i-1].token.constant >= 0)
-				    || (equation[i-1].kind == VARIABLE && equation[i-1].token.variable == V_E)))) {
+				    || (equation[i-1].kind == VARIABLE && equation[i-1].token.variable == V_E)))
+				    && !is_positive(&equation[k], i - k)) {
 					if (jlevel == equation[j+1].level && equation[j+1].kind == CONSTANT) {
 						f_to_fraction(equation[j+1].token.constant, &numerator, &denominator);
 						if (fmod(denominator, 2.0) == 0.0) {

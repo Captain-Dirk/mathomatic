@@ -91,11 +91,23 @@ EXPORT const char *matho_variable_name(const matho_relation *relation, int varia
 EXPORT int matho_variable_used(const matho_relation *relation, int variable);		/* true if it is in the relation */
 
 /*
+ * Tell that a variable is always positive, like a price or a volatility, or with 0 that it may have any sign,
+ * which is how it starts. This applies to what is made from the relation afterwards.
+ *
+ * Then a solution for the variable that is never positive is no root, and one that is not always positive
+ * is conditional. Roots are simpler where this is what they depend on: the root of X^2 is X then, ln(X^2)
+ * is 2*ln(X), and a relation with ln(A*X) and ln(X/B) can be solved for X. They are only right for positive
+ * values of the variable. What is in a logarithm of the relation is known to be positive without this.
+ */
+EXPORT void matho_positive(matho_relation *relation, int variable, int positive);
+
+/*
  * Solve the relation for a variable. The result is the first root, get others with matho_next().
  *
  * There are only real roots, which were checked at many points with rounding errors in mind.
  * A root is conditional, if it does not satisfy the relation for some values of the other variables,
  * like X = Y^2 for Y = sqrt(X) with negative Y. Then the caller has to check the residual.
+ * The roots of a cubic lose digits where two of them are close to each other.
  * The first root is the one that is right most often if all variables are positive.
  * If the variable is in an angle, only the roots within one period are returned, like asin(Y) and pi - asin(Y).
  *
