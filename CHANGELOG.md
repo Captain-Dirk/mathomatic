@@ -11,7 +11,7 @@ log of the original author; his changes before version 16 are in
 | 18.2.0 | tag [`18.2.0`](https://github.com/Captain-Dirk/mathomatic/tree/18.2.0) | |
 | 18.1.0 | tag [`18.1.0`](https://github.com/Captain-Dirk/mathomatic/tree/18.1.0) | |
 | 18.0.0 | tag [`18.0.0`](https://github.com/Captain-Dirk/mathomatic/tree/18.0.0) | the first with the new library interface |
-| 17.0.1 | tag [`17.0.1`](https://github.com/Captain-Dirk/mathomatic/tree/17.0.1), branch [`17`](https://github.com/Captain-Dirk/mathomatic/tree/17) | the old library interface, bug fixes only |
+| 17.0.2 | tag [`17.0.2`](https://github.com/Captain-Dirk/mathomatic/tree/17.0.2), branch [`17`](https://github.com/Captain-Dirk/mathomatic/tree/17) | the old library interface, bug fixes only |
 | 16.0.5 | tag [`mathomatic-16.0.5`](https://github.com/Captain-Dirk/mathomatic/tree/mathomatic-16.0.5) | the last release of George Gesslein II, 2012 |
 
 Programs that use the library of version 17 have to be rewritten for version
@@ -181,6 +181,11 @@ Simplifying:
 - Numbers that differ from a fraction with a small denominator only by
   rounding errors are shown as that fraction, like 1/3 instead of
   0.33333333333334.
+
+## 17.0.2
+
+26 December 2026, in the branch `17`. The fix of 18.3.0 for factoring
+integers in a library compiled with `-O3 -ffast-math`, see there.
 
 ## 17.0.1
 

@@ -38,7 +38,7 @@ factorials, expanded small powers).
 | Version | Where | What it is |
 |---|---|---|
 | **18.3.0** | tag `18.3.0`, branch `master` | the latest version |
-| 17.0.1 | tag `17.0.1`, branch [`17`](https://github.com/Captain-Dirk/mathomatic/tree/17) | the old library interface, bug fixes only |
+| 17.0.2 | tag `17.0.2`, branch [`17`](https://github.com/Captain-Dirk/mathomatic/tree/17) | the old library interface, bug fixes only |
 | 16.0.5 | tag `mathomatic-16.0.5` | the last release of George Gesslein II, 2012 |
 
 What is new in version 18, in short:
