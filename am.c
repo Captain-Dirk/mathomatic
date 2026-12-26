@@ -2003,10 +2003,63 @@ double name (double x)	\
 	    - f * (1.0 / 12.0 - f * (1.0 / 120.0 - f * (1.0 / 252.0 - f * (1.0 / 240.0 - f * (1.0 / 132.0 - f * (691.0 / 32760.0))))));	\
 }
 
+/*
+ * Newton's method for a function of several variables, to find the x[k] for which it is 0. It starts at the
+ * given x[k] and leaves the root there. "slope" is the derivative by x[k], and both get the context.
+ * A step after which the function is not smaller is halved until it is. This ends when the function is 0,
+ * when a step is as small as the rounding errors of x[k], or when no step makes the function smaller
+ * and the last one was tiny. If there is no root to be found this way, x[k] is as it was and NaN is returned.
+ * A number is seen to be not finite by its bits, because compilers that are told to calculate fast
+ * leave out any other test.
+ */
+#define	NEWTON_SOURCE(name)	\
+double name (double (*function)(const double *, void *), double (*slope)(const double *, void *), void *context, double *x, int k)	\
+{	\
+	union { double d; unsigned long long u; }	bits;	\
+	double	start = x[k], t = start, f, f2 = 0.0, step, first;	\
+	int	i, j, found = 0;	\
+	\
+	f = function(x, context);	\
+	for (i = 0; i < 100 && !found; i++) {	\
+		bits.d = f;	\
+		if (((bits.u >> 52) & 0x7ff) == 0x7ff)	\
+			break;	\
+		if (f == 0.0) {	\
+			found = 1;	\
+			break;	\
+		}	\
+		first = step = f / slope(x, context);	\
+		for (j = 0; j < 40; j++) {	\
+			x[k] = t - step;	\
+			f2 = function(x, context);	\
+			bits.d = f2 + x[k];	\
+			if (((bits.u >> 52) & 0x7ff) != 0x7ff && fabs(f2) < fabs(f))	\
+				break;	\
+			step *= 0.5;	\
+		}	\
+		if (j >= 40) {	\
+			x[k] = t;	\
+			bits.d = first;	\
+			found = (((bits.u >> 52) & 0x7ff) != 0x7ff && fabs(first) <= 1.0e-9 * fabs(t) + 1.0e-300);	\
+			break;	\
+		}	\
+		t = x[k];	\
+		f = f2;	\
+		found = (j == 0 && fabs(step) <= 4.0e-16 * fabs(t));	\
+	}	\
+	if (!found) {	\
+		x[k] = start;	\
+		return sqrt(-1.0);	\
+	}	\
+	x[k] = t;	\
+	return t;	\
+}
+
 NORMINV_SOURCE(normal_inverse)
 LAMBERTW_SOURCE(lambert_w, 0)
 LAMBERTW_SOURCE(lambert_w_lower, 1)
 DIGAMMA_SOURCE(digamma_of)
+NEWTON_SOURCE(newton_root)
 
 #define	SOURCE_TEXT(...)	#__VA_ARGS__
 #define	SOURCE_OF(...)		"static " SOURCE_TEXT(__VA_ARGS__) "\n"
@@ -2025,5 +2078,7 @@ function_source (const char *name)
 		return SOURCE_OF(LAMBERTW_SOURCE(lambertwm1, 1));
 	if (strcmp(name, "digamma") == 0)
 		return SOURCE_OF(DIGAMMA_SOURCE(digamma));
+	if (strcmp(name, "newton") == 0)
+		return SOURCE_OF(NEWTON_SOURCE(newton));
 	return NULL;
 }

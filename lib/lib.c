@@ -420,6 +420,7 @@ typedef struct {
 	matho_relation		*relation;
 	const matho_expression	*expression;	/* the operand, if any */
 	int			variable;
+	int			by;		/* the variable to differentiate by */
 	matho_language		language;
 	const char *const	*names;
 	matho_expression	*result;
@@ -583,6 +584,75 @@ matho_derivative (const matho_expression *expression, int variable, matho_error 
 	a.expression = expression;
 	a.variable = variable;
 	return run(derivative_task, &a, error) ? a.result : NULL;
+}
+
+/*
+ * The derivative of the variable by another one, from the relation as it is: with f for the difference of its sides,
+ * this is -(df/dy)/(df/dx).
+ */
+static void
+implicit_task (void *argument)
+{
+	task_arguments	*a = (task_arguments *) argument;
+	root_type	roots[MAX_ROOTS];
+	token_type	*slope;
+	long		result;
+	int		i, en, n, n_slope;
+
+	if (a->relation == NULL)
+		fail(MATHO_BAD_ARGUMENT, "Relation missing.");
+	if (a->variable < 0 || a->variable >= a->relation->n_names || a->by < 0 || a->by >= a->relation->n_names)
+		fail(MATHO_BAD_ARGUMENT, "There is no such variable.");
+	if (!matho_variable_used(a->relation, a->variable))
+		fail(MATHO_BAD_ARGUMENT, "The variable is not in the relation.");
+	en = load_relation(a->relation);
+	for (i = 0; i < n_lhs[en]; i++)
+		lhs[en][i].level++;
+	put_operator(lhs[en], &n_lhs[en], MINUS, 1);
+	put_expression(lhs[en], &n_lhs[en], rhs[en], n_rhs[en], 2);
+	n = n_lhs[en];
+	blt(rhs[en], lhs[en], n * sizeof(token_type));
+	n_rhs[en] = n;
+	if (!differentiate(lhs[en], &n_lhs[en], VAR_OFFSET + a->by) || !differentiate(rhs[en], &n_rhs[en], VAR_OFFSET + a->variable))
+		fail(MATHO_UNSOLVED, "Unable to differentiate this.");
+	n_slope = n_rhs[en];
+	slope = (token_type *) allocate(n_slope * sizeof(token_type));
+	blt(slope, rhs[en], n_slope * sizeof(token_type));
+	for (i = 0; i < n_lhs[en]; i++)
+		lhs[en][i].level += 2;
+	put_operation(lhs[en], &n_lhs[en], TIMES, -1.0, 2);
+	put_operator(lhs[en], &n_lhs[en], DIVIDE, 1);
+	n = n_lhs[en];
+	put_expression(lhs[en], &n_lhs[en], slope, n_slope, 2);
+	free(slope);
+	simp_trivial(lhs[en], &n_lhs[en]);
+	if (found_var(lhs[en], n_lhs[en], IMAGINARY))
+		fail(MATHO_UNSOLVED, "The derivative is not real.");
+/* This is for simplifying it, with the usual checks: */
+	result = VAR_OFFSET + a->relation->n_names;
+	var_names[a->relation->n_names] = copy_string("result", 6);
+	rhs[en][0] = zero_token;
+	rhs[en][0].kind = VARIABLE;
+	rhs[en][0].token.variable = result;
+	n_rhs[en] = 1;
+	if (find_roots(en, result, roots) == 1)
+		a->result = new_expression(a->relation, rhs[roots[0].en], n_rhs[roots[0].en]);
+	else if (exp_contains_nan(lhs[en], n_lhs[en]) || exp_contains_infinity(lhs[en], n_lhs[en]))
+		fail(MATHO_UNSOLVED, "The derivative is infinite.");
+	else
+		a->result = new_expression(a->relation, lhs[en], n_lhs[en]);
+}
+
+EXPORT const matho_expression *
+matho_implicit (matho_relation *relation, int variable, int by, matho_error *error)
+{
+	task_arguments	a;
+
+	memset(&a, 0, sizeof(a));
+	a.relation = relation;
+	a.variable = variable;
+	a.by = by;
+	return run(implicit_task, &a, error) ? a.result : NULL;
 }
 
 /* ---------------- several relations ---------------- */
@@ -1227,6 +1297,35 @@ matho_value (const matho_expression *expression, const double *values)
 	if (expression->n_steps)
 		return run_steps(expression->steps, expression->n_steps, values);
 	return value_of(expression->shown, expression->n_shown, values);
+}
+
+typedef struct {
+	const matho_expression	*residual, *slope;
+} root_arguments;
+
+static double
+residual_at (const double *values, void *argument)
+{
+	return matho_value(((root_arguments *) argument)->residual, values);
+}
+
+static double
+slope_at (const double *values, void *argument)
+{
+	return matho_value(((root_arguments *) argument)->slope, values);
+}
+
+EXPORT double
+matho_root (const matho_expression *residual, const matho_expression *slope, int variable, double *values)
+{
+	root_arguments	a;
+
+	if (residual == NULL || slope == NULL || values == NULL || residual->relation != slope->relation
+	    || variable < 0 || variable >= residual->relation->n_names)
+		return NAN;
+	a.residual = residual;
+	a.slope = slope;
+	return newton_root(residual_at, slope_at, &a, values, variable);
 }
 
 /* ---------------- the engine ---------------- */

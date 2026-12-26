@@ -200,6 +200,53 @@ solve_system(const char *const *names, const char *const *relations, int n)
 	return error.status;
 }
 
+/*
+ * A relation without a formula: the root by iteration, and how it changes with the other variable.
+ */
+static void
+test_iteration(void)
+{
+	matho_error		error;
+	matho_relation		*r = matho_relation_new("Y=X*exp(X)+X", NULL, &error);
+	const matho_expression	*residual = matho_residual(r, &error), *slope = matho_derivative(residual, 1, &error), *e;
+	double			x[2], root, d;
+
+	x[0] = 2.0 * exp(2.0) + 2.0;
+	x[1] = 0.5;
+	root = matho_root(residual, slope, 1, x);
+	snprintf(result, sizeof(result), "%.17g", root);
+	check("root by iteration", fabs(root - 2.0) <= 1e-14 && x[1] == root);
+	e = matho_implicit(r, 1, 0, &error);
+	d = matho_value(e, x);
+	snprintf(result, sizeof(result), "%.17g from %s", d, e ? matho_text(e) : error.message);
+	check("derivative of a variable without a formula for it", e && fabs(d - 1.0 / (3.0 * exp(2.0) + 1.0)) <= 1e-15);
+	x[0] = -5.0;
+	x[1] = 0.5;
+	root = matho_root(residual, slope, 1, x);
+	snprintf(result, sizeof(result), "%.17g", root);
+	check("root far from the start", fabs(root + 4.9653645598411495) <= 1e-14);
+	check("root with wrong arguments", isnan(matho_root(residual, NULL, 1, x)) && isnan(matho_root(NULL, slope, 1, x))
+	    && isnan(matho_root(residual, slope, 2, x)) && isnan(matho_root(residual, slope, 1, NULL))
+	    && matho_implicit(r, 2, 0, &error) == NULL && error.status == MATHO_BAD_ARGUMENT
+	    && matho_implicit(NULL, 1, 0, &error) == NULL && matho_implicit(r, 1, -1, &error) == NULL);
+	matho_relation_free(r);
+	r = matho_relation_new("Y=X^2+exp(X)", NULL, &error);		/* which is never below 0.8 */
+	residual = matho_residual(r, &error);
+	slope = matho_derivative(residual, 1, &error);
+	x[0] = -5.0;
+	x[1] = 0.5;
+	root = matho_root(residual, slope, 1, x);
+	snprintf(result, sizeof(result), "%.17g, start %.17g", root, x[1]);
+	check("no root", isnan(root) && x[1] == 0.5);
+	matho_relation_free(r);
+	r = matho_relation_new("Y=X^2+A", NULL, &error);
+	e = matho_implicit(r, 1, 2, &error);
+	snprintf(result, sizeof(result), "%s", e ? matho_text(e) : error.message);
+	check("derivative from the relation as it is", e && strcmp(result, "-1/(2*X)") == 0);
+	check("source of the iteration", strstr(matho_function_code("newton"), "static double newton (double (*function)(const double *, void *)") != NULL);
+	matho_relation_free(r);
+}
+
 static void
 test_systems(void)
 {
@@ -935,6 +982,7 @@ main(void)
 	matho_relation_free(r2);
 	matho_relation_free(NULL);
 	test_systems();
+	test_iteration();
 	matho_cleanup();
 	matho_cleanup();
 	if (failures)

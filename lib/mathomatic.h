@@ -150,6 +150,14 @@ EXPORT const matho_expression *matho_residual(matho_relation *relation, matho_er
 /* The derivative of any expression with respect to a variable. */
 EXPORT const matho_expression *matho_derivative(const matho_expression *expression, int variable, matho_error *error);
 
+/*
+ * The derivative of a variable of the relation with respect to another one, from the relation as it is:
+ * with f for its residual, this is -(df/d"by")/(df/d"variable"). It needs no formula for the variable,
+ * the variable itself is in this expression. So "values" must have its value when this is calculated.
+ * This is usually shorter than the derivative of a root.
+ */
+EXPORT const matho_expression *matho_implicit(matho_relation *relation, int variable, int by, matho_error *error);
+
 /* The expression as text that matho_relation_new() understands. */
 EXPORT const char *matho_text(const matho_expression *expression);
 
@@ -171,6 +179,13 @@ EXPORT const char *matho_code(const matho_expression *expression, matho_language
  * The C source of a function that the code may use and math.h does not have: "norminv", "lambertw", "lambertwm1"
  * or "digamma". It is a static function of one line, which needs math.h and has to come before the code.
  * These are the same functions that matho_value() uses. Returns NULL for any other name.
+ *
+ * "newton" is the source of what matho_root() does:
+ *	double newton(double (*function)(const double *, void *), double (*slope)(const double *, void *),
+ *	    void *context, double *x, int k)
+ * finds the x[k] for which the function is 0, starting at the given x[k], and returns it, or NaN if there is none.
+ * The function and its derivative by x[k] get x and the context. For a relation without a formula, these calculate
+ * the code of matho_residual() and of its matho_derivative().
  */
 EXPORT const char *matho_function_code(const char *name);
 
@@ -180,6 +195,18 @@ EXPORT const char *matho_function_code(const char *name);
  * because these are usually the inverse of an even root. Only cube roots are calculated to any power.
  */
 EXPORT double matho_value(const matho_expression *expression, const double *values);
+
+/*
+ * Find the value of a variable for which the relation holds by Newton's method, if there is no formula:
+ * "residual" is that of the relation, and "slope" its derivative with respect to the variable.
+ * "values" are those of all variables. The search starts at values[variable], and the root is stored there.
+ * A step that does not get closer is halved, so this finds a root that the residual falls to from the start,
+ * which is not always the nearest one.
+ *
+ * Returns the root. If none is found, it is NaN and values[variable] is as it was.
+ * The same in C is matho_function_code("newton"), see there.
+ */
+EXPORT double matho_root(const matho_expression *residual, const matho_expression *slope, int variable, double *values);
 
 /*
  * Set how much work a single call may do, and return the previous limit. 0 is no limit.

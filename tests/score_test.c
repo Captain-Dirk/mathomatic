@@ -472,19 +472,21 @@ solve(const char *relation, const char *variable, const char *left)
 }
 
 /*
- * Solve a relation numerically, for the case that there is no formula.
- * This shows how to use the residual and its derivative in Newton's method.
+ * Solve a relation numerically, for the case that there is no formula: with matho_root(),
+ * and with the same as generated code, which gets a test in the code file.
  *
  * Return true if this finds the root at several points.
  */
 static int
 iterate(const char *relation, const char *variable, const char *left)
 {
+	static int		n_iterated;
 	matho_relation		*r;
 	matho_error		error;
 	const matho_expression	*residual, *derivative;
-	int			i, k, v, w, step, found = 0;
-	double			list[MAX_NAMES], x, wanted, d;
+	const char		*code;
+	int			i, k, v, w, found = 0;
+	double			list[MAX_NAMES], x, wanted;
 	real			size;
 
 	r = matho_relation_new(relation, NULL, &error);
@@ -495,6 +497,17 @@ iterate(const char *relation, const char *variable, const char *left)
 	if (derivative) {
 		n_names = 0;
 		difference(relation, &size);
+		for (k = 0; code_file && k < 2; k++) {		/* the residual and its derivative as functions */
+			fprintf(code_file, "static double %c%d(const double *x, void *context) {", "fg"[k], n_iterated);
+			for (i = 0; i < n_names; i++)
+				fprintf(code_file, " double %s = x[%d];", matho_variable_name(r, i), i);
+			for (i = 0; i < n_names; i++)
+				fprintf(code_file, " (void) %s;", matho_variable_name(r, i));
+			code = matho_code(k ? derivative : residual, MATHO_C, NULL, &error);
+			fprintf(code_file, " return %s; }\n", code);
+		}
+		if (code_file)
+			fprintf(code_file, "static void t%d(void) {\n", n_code++);
 		for (k = 0; k < 10; k++) {
 			for (i = 0; i < n_names; i++)
 				values[i] = (real) (rnd(400) + 20) / 1009;
@@ -503,19 +516,22 @@ iterate(const char *relation, const char *variable, const char *left)
 			values[w] = -difference(relation, &size);
 			get_values(r, list);
 			wanted = list[v];
-			x = 1.3 * wanted;		/* some guess */
-			for (step = 0; step < 50; step++) {
-				list[v] = x;
-				d = matho_value(residual, list) / matho_value(derivative, list);
-				if (!isfinite(d))
-					break;
-				x -= d;
-				if (fabs(d) <= 1e-14 * fabs(x))
-					break;
+			list[v] = 1.3 * wanted;		/* some guess */
+			if (code_file) {
+				fprintf(code_file, " { double x[] = {");
+				for (i = 0; i < matho_variable_count(r); i++)
+					fprintf(code_file, " %.17g,", list[i]);
 			}
-			if (fabs(x - wanted) <= 1e-9 * fabs(wanted))
+			x = matho_root(residual, derivative, v, list);
+			if (fabs(x - wanted) <= 1e-9 * fabs(wanted) && list[v] == x)
 				found++;
+			if (code_file)
+				fprintf(code_file, " };\n check(\"%s for %s by iteration\", %.17g, newton(f%d, g%d, NULL, x, %d), 1e-12); }\n",
+				    relation, variable, x, n_iterated, n_iterated, v);
 		}
+		if (code_file)
+			fprintf(code_file, "}\n");
+		n_iterated++;
 	}
 	matho_relation_free(r);
 	return found == 10;
@@ -623,9 +639,12 @@ main(int argc, char **argv)
 			return 2;
 		fprintf(code_file, "#include <stdio.h>\n#include <math.h>\nstatic int bad;\n"
 		    "#define nan NAN\n#define inf INFINITY\n"
+		    "%s%s%s%s%s"
 		    "static void check(const char *what, double expected, double d, double tolerance) {\n"
 		    " if (d != expected && !(isnan(d) && isnan(expected)) && !(fabs(d - expected) <= tolerance * (1 + fabs(expected)))) {\n"
-		    "  printf(\"FAIL: code: %%s: %%.17g instead of %%.17g\\n\", what, d, expected); bad++; } }\n");
+		    "  printf(\"FAIL: code: %%s: %%.17g instead of %%.17g\\n\", what, d, expected); bad++; } }\n",
+		    matho_function_code("norminv"), matho_function_code("lambertw"), matho_function_code("lambertwm1"),
+		    matho_function_code("digamma"), matho_function_code("newton"));
 	}
 	verbose = (argc > 3);
 	memset(score, 0, sizeof(score));
@@ -688,6 +707,18 @@ main(int argc, char **argv)
 		}
 	}
 	score[7] = n_unmarked;
+/* Functions that the code needs from matho_function_code(): the two branches of the Lambert W function. */
+	n_names = 0;
+	difference("Y=X*e^X", &size);
+	{
+		matho_error		error;
+		matho_relation		*r = matho_relation_new("Y=X*e^X", NULL, &error);
+		const matho_expression	*e;
+
+		for (e = matho_solve(r, 1, &error); e; e = matho_next(e))
+			emit(r, "Y=X*e^X", "X", e);
+		matho_relation_free(r);
+	}
 	if (code_file) {
 		fprintf(code_file, "int main(void) {\n");
 		for (i = 0; i < n_code; i++)

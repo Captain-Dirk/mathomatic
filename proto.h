@@ -81,6 +81,7 @@ double normal_inverse(double p);
 double lambert_w(double x);
 double lambert_w_lower(double x);
 double digamma_of(double x);
+double newton_root(double (*function)(const double *, void *), double (*slope)(const double *, void *), void *context, double *x, int k);
 const char *function_source(const char *name);
 /* cmds.c */
 int plot_cmd(char *cp);
