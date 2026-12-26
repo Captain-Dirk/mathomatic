@@ -188,6 +188,12 @@ function_value (int op, double d)
 		return normal_inverse(d);
 	case ARCSINH:
 		return asinh(d);
+	case LAMBERTW:
+		return lambert_w(d);
+	case LAMBERTWM1:
+		return lambert_w_lower(d);
+	case DIGAMMA:
+		return digamma_of(d);
 	case SINE:
 		return sin(d);
 	case COSINE:
@@ -739,7 +745,7 @@ simp_function (token_type *equation, int *np)
 			}
 		}
 /* f(-x) is f(x) for the cosine, 1-f(x) for normcdf, otherwise -f(x): */
-		if (op == ARCCOSINE || op == NORMINV)
+		if (op == ARCCOSINE || op == NORMINV || op == LAMBERTW || op == LAMBERTWM1 || op == DIGAMMA)
 			continue;
 		if (op != NORMCDF && is_negative(&equation[start], i - start)) {
 			put_constant(scratch, &n, (op == COSINE) ? 1.0 : -1.0, 1);
@@ -2240,8 +2246,14 @@ calc (
 			return false;
 		*k1p = normal_inverse(*k1p);
 		break;
+	case LAMBERTWM1:
+	case DIGAMMA:
+		if (!approximate_roots)
+			return false;
+/* fall through, there is no argument for which these are exact */
 	case NORMCDF:
 	case ARCSINH:
+	case LAMBERTW:
 	case SINE:
 	case COSINE:
 	case TANGENT:
@@ -2251,7 +2263,7 @@ calc (
 		if (*k1p != ((op2 == ARCCOSINE) ? 1.0 : 0.0) && !approximate_roots)
 			return false;
 		d = function_value(op2, *k1p);
-		if (isnan(d))
+		if (!isfinite(d))
 			return false;
 /* pi is not exact as a number, but don't make something else zero for that: */
 		if (IS_ANGLE(op2) && fabs(d) < min(fabs(*k1p), 10000.0) * small_epsilon)

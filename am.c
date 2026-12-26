@@ -1779,95 +1779,154 @@ normal_below (double x)
 	return 0.5 * erfc(x * -0.70710678118654752440);
 }
 
-static double
-ratio_of (const double *a, const double *b, double r)
-{
-	double	n = a[0], d = b[0];
-	int	i;
+/*
+ * The functions that math.h does not have. Each is the body of a macro, so that function_source() has the very same
+ * as text, for programs that use the code of list_code(). That is why there are no macros of math.h like NAN in them,
+ * and no comments: sqrt(-1.0) is NaN, and -log(0.0) is infinity.
+ */
 
-	for (i = 1; i < 8; i++) {
-		n = n * r + a[i];
-		d = d * r + b[i];
-	}
-	return n / d;
+/*
+ * The x below which the probability of a normally distributed value is p: algorithm AS241 of M. J. Wichura, 1988.
+ * Infinite for 0 and 1, and NaN beyond.
+ */
+#define	NORMINV_SOURCE(name)	\
+double name (double p)	\
+{	\
+	static const double	a[] = { 2.5090809287301226727e+3, 3.3430575583588128105e+4, 6.7265770927008700853e+4,	\
+		4.5921953931549871457e+4, 1.3731693765509461125e+4, 1.9715909503065514427e+3,	\
+		1.3314166789178437745e+2, 3.3871328727963666080e+0 };	\
+	static const double	b[] = { 5.2264952788528545610e+3, 2.8729085735721942674e+4, 3.9307895800092710610e+4,	\
+		2.1213794301586595867e+4, 5.3941960214247511077e+3, 6.8718700749205790830e+2,	\
+		4.2313330701600911252e+1, 1.0 };	\
+	static const double	c[] = { 7.74545014278341407640e-4, 2.27238449892691845833e-2, 2.41780725177450611770e-1,	\
+		1.27045825245236838258e+0, 3.64784832476320460504e+0, 5.76949722146069140550e+0,	\
+		4.63033784615654529590e+0, 1.42343711074968357734e+0 };	\
+	static const double	d[] = { 1.05075007164441684324e-9, 5.47593808499534494600e-4, 1.51986665636164571966e-2,	\
+		1.48103976427480074590e-1, 6.89767334985100004550e-1, 1.67638483018380384940e+0,	\
+		2.05319162663775882187e+0, 1.0 };	\
+	static const double	e[] = { 2.01033439929228813265e-7, 2.71155556874348757815e-5, 1.24266094738807843860e-3,	\
+		2.65321895265761230930e-2, 2.96560571828504891230e-1, 1.78482653991729133580e+0,	\
+		5.46378491116411436990e+0, 6.65790464350110377720e+0 };	\
+	static const double	f[] = { 2.04426310338993978564e-15, 1.42151175831644588870e-7, 1.84631831751005468180e-5,	\
+		7.86869131145613259100e-4, 1.48753612908506148525e-2, 1.36929880922735805310e-1,	\
+		5.99832206555887937690e-1, 1.0 };	\
+	const double	*u = a, *v = b;	\
+	double		q = p - 0.5, r, x, y;	\
+	int		i;	\
+	\
+	if (!(p >= 0.0 && p <= 1.0))	\
+		return sqrt(-1.0);	\
+	if (p == 0.0 || p == 1.0)	\
+		return (q < 0.0) ? log(0.0) : -log(0.0);	\
+	if (fabs(q) <= 0.425) {	\
+		r = 0.180625 - q * q;	\
+	} else {	\
+		r = sqrt(-log(q < 0.0 ? p : 1.0 - p));	\
+		if (r <= 5.0) {	\
+			u = c;	\
+			v = d;	\
+			r -= 1.6;	\
+		} else {	\
+			u = e;	\
+			v = f;	\
+			r -= 5.0;	\
+		}	\
+	}	\
+	x = u[0];	\
+	y = v[0];	\
+	for (i = 1; i < 8; i++) {	\
+		x = x * r + u[i];	\
+		y = y * r + v[i];	\
+	}	\
+	x /= y;	\
+	if (fabs(q) <= 0.425)	\
+		return q * x;	\
+	return (q < 0.0) ? -x : x;	\
 }
 
 /*
- * The x below which that probability is p: algorithm AS241 of M. J. Wichura, 1988.
- * Infinite for 0 and 1, and NaN beyond.
+ * The Lambert W function: the w with w*e^w = x. There are two below 0, the upper branch W0 with w >= -1,
+ * and the lower branch W-1 with w <= -1. NaN where there is none: below -1/e, and at 0 and above for the lower branch.
+ * Starts with a series around the point -1/e where the branches meet, or with logarithms, and improves that
+ * with Halley's method.
  */
-double
-normal_inverse (double p)
-{
-	static const double	a[] = {
-		2.5090809287301226727e+3,
-		3.3430575583588128105e+4,
-		6.7265770927008700853e+4,
-		4.5921953931549871457e+4,
-		1.3731693765509461125e+4,
-		1.9715909503065514427e+3,
-		1.3314166789178437745e+2,
-		3.3871328727963666080e+0
-	};
-	static const double	b[] = {
-		5.2264952788528545610e+3,
-		2.8729085735721942674e+4,
-		3.9307895800092710610e+4,
-		2.1213794301586595867e+4,
-		5.3941960214247511077e+3,
-		6.8718700749205790830e+2,
-		4.2313330701600911252e+1,
-		1.0
-	};
-	static const double	c[] = {
-		7.74545014278341407640e-4,
-		2.27238449892691845833e-2,
-		2.41780725177450611770e-1,
-		1.27045825245236838258e+0,
-		3.64784832476320460504e+0,
-		5.76949722146069140550e+0,
-		4.63033784615654529590e+0,
-		1.42343711074968357734e+0
-	};
-	static const double	d[] = {
-		1.05075007164441684324e-9,
-		5.47593808499534494600e-4,
-		1.51986665636164571966e-2,
-		1.48103976427480074590e-1,
-		6.89767334985100004550e-1,
-		1.67638483018380384940e+0,
-		2.05319162663775882187e+0,
-		1.0
-	};
-	static const double	e[] = {
-		2.01033439929228813265e-7,
-		2.71155556874348757815e-5,
-		1.24266094738807843860e-3,
-		2.65321895265761230930e-2,
-		2.96560571828504891230e-1,
-		1.78482653991729133580e+0,
-		5.46378491116411436990e+0,
-		6.65790464350110377720e+0
-	};
-	static const double	f[] = {
-		2.04426310338993978564e-15,
-		1.42151175831644588870e-7,
-		1.84631831751005468180e-5,
-		7.86869131145613259100e-4,
-		1.48753612908506148525e-2,
-		1.36929880922735805310e-1,
-		5.99832206555887937690e-1,
-		1.0
-	};
-	double	q = p - 0.5, r;
+#define	LAMBERTW_SOURCE(name, lower)	\
+double name (double x)	\
+{	\
+	double	w, p, f, t, l;	\
+	int	i;	\
+	\
+	if (!(x >= -0.36787944117144233) || (lower && x >= 0.0))	\
+		return (lower && x == 0.0) ? log(0.0) : sqrt(-1.0);	\
+	if (x == 0.0 || x - x != 0.0)	\
+		return x;	\
+	p = sqrt(2.0 * (2.718281828459045 * x + 1.0));	\
+	if (lower) {	\
+		l = log(-x);	\
+		w = (x < -0.25) ? -1.0 - p * (1.0 + p * (1.0 / 3.0 + p * (11.0 / 72.0))) : l - log(-l) + log(-l) / l;	\
+	} else if (x < -0.25) {	\
+		w = -1.0 + p * (1.0 - p * (1.0 / 3.0 - p * (11.0 / 72.0)));	\
+	} else if (x < 3.0) {	\
+		w = log(1.0 + x);	\
+		w *= 1.0 - log(1.0 + w) / (2.0 + w);	\
+	} else {	\
+		l = log(x);	\
+		w = l - log(l) + log(l) / l;	\
+	}	\
+	for (i = 0; i < 40 && w != -1.0; i++) {	\
+		p = exp(w);	\
+		f = w * p - x;	\
+		t = f / (p * (w + 1.0) - (w + 2.0) * f / (2.0 * w + 2.0));	\
+		w -= t;	\
+		if (fabs(t) <= 2.0e-16 * (1.0 + fabs(w)))	\
+			break;	\
+	}	\
+	return w;	\
+}
 
-	if (!(p >= 0.0 && p <= 1.0))
-		return NAN;
-	if (p == 0.0 || p == 1.0)
-		return copysign(INFINITY, q);
-	if (fabs(q) <= 0.425)
-		return q * ratio_of(a, b, 0.180625 - q * q);
-	r = sqrt(-log(q < 0.0 ? p : 1.0 - p));
-	r = (r <= 5.0) ? ratio_of(c, d, r - 1.6) : ratio_of(e, f, r - 5.0);
-	return copysign(r, q);
+/*
+ * The digamma function, which is the derivative of the logarithm of the gamma function: of (x-1)! that is.
+ * NaN at 0 and the negative integers, where it is infinite on both sides.
+ */
+#define	DIGAMMA_SOURCE(name)	\
+double name (double x)	\
+{	\
+	double	d = 0.0, f;	\
+	\
+	if (x <= 0.0) {	\
+		if (x == floor(x))	\
+			return sqrt(-1.0);	\
+		d = -3.14159265358979323846 / tan(3.14159265358979323846 * x);	\
+		x = 1.0 - x;	\
+	}	\
+	for (; x < 10.0; x += 1.0)	\
+		d -= 1.0 / x;	\
+	f = 1.0 / (x * x);	\
+	return d + log(x) - 0.5 / x	\
+	    - f * (1.0 / 12.0 - f * (1.0 / 120.0 - f * (1.0 / 252.0 - f * (1.0 / 240.0 - f * (1.0 / 132.0 - f * (691.0 / 32760.0))))));	\
+}
+
+NORMINV_SOURCE(normal_inverse)
+LAMBERTW_SOURCE(lambert_w, 0)
+LAMBERTW_SOURCE(lambert_w_lower, 1)
+DIGAMMA_SOURCE(digamma_of)
+
+#define	SOURCE_TEXT(...)	#__VA_ARGS__
+#define	SOURCE_OF(...)		"static " SOURCE_TEXT(__VA_ARGS__) "\n"
+
+/*
+ * Return the C source of a function that list_code() uses and math.h does not have, by its name there. NULL if it is none.
+ */
+const char *
+function_source (const char *name)
+{
+	if (strcmp(name, "norminv") == 0)
+		return SOURCE_OF(NORMINV_SOURCE(norminv));
+	if (strcmp(name, "lambertw") == 0)
+		return SOURCE_OF(LAMBERTW_SOURCE(lambertw, 0));
+	if (strcmp(name, "lambertwm1") == 0)
+		return SOURCE_OF(LAMBERTW_SOURCE(lambertwm1, 1));
+	if (strcmp(name, "digamma") == 0)
+		return SOURCE_OF(DIGAMMA_SOURCE(digamma));
+	return NULL;
 }

@@ -188,6 +188,9 @@ static const struct {
 	{ "normpdf", NORMPDF_FUNCTION },	/* and the density */
 	{ "erf", ERF_FUNCTION },
 	{ "erfc", ERFC_FUNCTION },
+	{ "lambertw", LAMBERTW },		/* the w >= -1 with w*e^w = x, */
+	{ "lambertwm1", LAMBERTWM1 },		/* and the w <= -1 */
+	{ "digamma", DIGAMMA },			/* the derivative of ln((x-1)!) */
 	{ "sin", SINE },		/* angles are in radians */
 	{ "cos", COSINE },
 	{ "tan", TANGENT },

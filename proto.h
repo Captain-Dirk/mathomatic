@@ -72,6 +72,10 @@ char *dirname_win(char *cp);
 int load_rc(int return_true_if_no_file, FILE *ofp);
 double normal_below(double x);
 double normal_inverse(double p);
+double lambert_w(double x);
+double lambert_w_lower(double x);
+double digamma_of(double x);
+const char *function_source(const char *name);
 /* cmds.c */
 int plot_cmd(char *cp);
 int version_cmd(char *cp);

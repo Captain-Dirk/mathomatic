@@ -565,8 +565,25 @@ main(void)
 	expect_derivative("Y=asinh(2*X)", "X", "2/((1 + (4*X^2))^(1/2))");
 	expect("Y=exp(2*X)+exp(X)", "X", "ln((((1 + (4*Y))^(1/2)) - 1)/2)");
 	expect("2^X=3^(X-1)", "X", "ln(1/3)/(ln(2) - ln(3))");
-	expect_status("Y=X*exp(X)", "X", MATHO_UNSOLVED);
-	expect_status("Y=exp(X)+X", "X", MATHO_UNSOLVED);
+	expect_status("Y=X*exp(X)+X", "X", MATHO_UNSOLVED);
+	expect_status("Y=exp(X)+X^2", "X", MATHO_UNSOLVED);
+/* The Lambert W function, with both of its branches where the lower one is real: */
+	expect("Y=X*exp(X)", "X", "lambertw(Y); lambertwm1(Y)");
+	expect("Y=exp(X)+X", "X", "Y - lambertw(e^Y)");
+	expect("Y=(X+A)*exp(X)", "X", "lambertw(Y*e^A) - A; lambertwm1(Y*e^A) - A");
+	expect("Y=X+ln(X)", "X", "e^(Y - lambertw(e^Y))");
+	expect("Y=X*ln(X)", "X", "e^lambertw(Y); e^lambertwm1(Y)");
+	expect("Y=X^X", "X", "e^lambertw(ln(Y)); e^lambertwm1(ln(Y))");
+	expect("Y=2^X+3*X", "X", "(Y/3) - (lambertw(ln(2)*(2^(Y/3))/3)/ln(2))");
+	expect("Y=lambertw(X)", "X", "Y*e^Y ?");
+	expect_derivative("Y=lambertw(X)", "X", "1/(X + (e^lambertw(X)))");
+	expect_derivative("Y=X!", "X", "X!*digamma(X + 1)");
+	expect_code("Y=lambertwm1(X)+digamma(X)", "Y", MATHO_C, "(lambertwm1(X) + digamma(X))");
+	check("source of the functions that math.h does not have", strstr(matho_function_code("norminv"), "static double norminv (double p)")
+	    && strstr(matho_function_code("lambertw"), "static double lambertw (double x)")
+	    && strstr(matho_function_code("lambertwm1"), "static double lambertwm1 (double x)")
+	    && strstr(matho_function_code("digamma"), "static double digamma (double x)")
+	    && matho_function_code("sin") == NULL && matho_function_code(NULL) == NULL);
 	for (i = 0; exponentials[i]; i++)
 		expect_values(exponentials[i], 1.9);
 

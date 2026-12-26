@@ -514,6 +514,9 @@ list_var (
 	case V_COSINE:
 		cp = "_cos";
 		break;
+	case V_LOG:
+		cp = "_ln";
+		break;
 	default:
 		cp = var_name(v);
 		from_memory = true;
@@ -1363,6 +1366,12 @@ list_code (
 						}
 						case NORMINV:
 							APPEND(language == PYTHON ? "statistics.NormalDist().inv_cdf" : "norminv");
+							break;
+						case LAMBERTW:
+						case LAMBERTWM1:
+						case DIGAMMA:
+/* These are in no language, see function_source() for C. */
+							APPEND(function_name(equation, *np, i, cur_level));
 							break;
 						case SINE:
 						case COSINE:

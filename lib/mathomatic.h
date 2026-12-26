@@ -69,10 +69,12 @@ typedef struct matho_expression matho_expression;	/* belongs to its relation, ne
  *
  * Known are the operators + - * / ^ (or **), // (truncating division), % (modulus), ! and |x|,
  * the functions sqrt, cbrt, abs, exp, ln, sin, cos, tan, asin, acos, atan, sinh, cosh, tanh, asinh, acosh, atanh,
- * normcdf, norminv, normpdf, erf and erfc, and the constants e and pi.
+ * normcdf, norminv, normpdf, erf, erfc, lambertw, lambertwm1 and digamma, and the constants e and pi.
  * Angles are in radians. The hyperbolic functions except asinh() are converted to powers of e and logarithms.
  * normcdf(x) is the probability that a normally distributed number is below x, norminv() the inverse of that,
  * and normpdf() the density. This, erf() and erfc() are converted, for example erf(x) to 2*normcdf(x*2^(1/2))-1.
+ * lambertw(x) is the w >= -1 with w*e^w = x, and lambertwm1(x) the w <= -1, which there is for x from -1/e to 0.
+ * digamma(x) is the derivative of ln((x-1)!).
  *
  * "variables" is a NULL terminated list with the names of all variables that may be used.
  * They have the numbers 0, 1, ... everywhere in this interface. Upper and lower case differ.
@@ -121,12 +123,20 @@ EXPORT const char *matho_text(const matho_expression *expression);
  * The string is valid until the next call of this function for the same expression.
  *
  * C needs math.h, and Python "import math". Java has no function for factorials and the normal distribution,
- * so these are an error there. If there is a norminv() in the expression, C needs a function "double norminv(double)",
- * which is not in math.h, and Python "import statistics".
+ * so these are an error there, and lambertw(), lambertwm1() and digamma() are an error in Java and Python.
+ * math.h does not have them either, and no norminv(): get these functions from matho_function_code().
+ * For norminv(), Python needs "import statistics".
  * Where the result is not real, it is NaN in C and Java, but may be a complex number or an exception in Python.
  */
 EXPORT const char *matho_code(const matho_expression *expression, matho_language language,
     const char *const *names, matho_error *error);
+
+/*
+ * The C source of a function that the code may use and math.h does not have: "norminv", "lambertw", "lambertwm1"
+ * or "digamma". It is a static function of one line, which needs math.h and has to come before the code.
+ * These are the same functions that matho_value() uses. Returns NULL for any other name.
+ */
+EXPORT const char *matho_function_code(const char *name);
 
 /*
  * Calculate the expression, "values" are those of all variables of the relation. The same as the code does in C.

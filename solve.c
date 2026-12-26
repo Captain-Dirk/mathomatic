@@ -82,7 +82,7 @@ static int start_samples(sampler_type *s, int en, int n_fixed);
 static int next_sample(sampler_type *s);
 static int test_root(int en, approx_type root, var_value_type *values, int n_values);
 
-#define	SOLVE_METHODS	9	/* number of ways to solve an equation if the normal one fails */
+#define	SOLVE_METHODS	10	/* number of ways to solve an equation if the normal one fails */
 #define	MAX_FACTORS	16	/* maximum number of factors of a polynomial */
 #define	METHOD_WORK	2000000	/* effort limit of each in the library, those that work rarely need a tenth of that */
 
@@ -2300,6 +2300,303 @@ solve_for_angle (int way, long v, token_type *leftp, int *leftnp, token_type *ri
 	return true;
 }
 
+/* What solve_lambert() collects from an equation with x: */
+typedef struct {
+	short_type	with_both;	/* the sum of what x*e^(k*x) is multiplied by, */
+	short_type	with_power;	/* that of e^(k*x), */
+	short_type	with_x;		/* that of x, */
+	short_type	rest;		/* and the terms without x */
+	short_type	k;
+	int		n_both, n_power, n_x, n_rest;
+} lambert_type;
+
+/*
+ * Append the factors of a term without variable "v" to a sum that is set aside.
+ *
+ * Return false if that gets too large.
+ */
+static int
+add_coefficient (short_type *sum, token_type *p, part_type *term, part_type *factors, int n, long v)
+{
+	int	i;
+
+	if (sum->n + (term->end - term->start) + 4 > ARR_CNT(sum->p))
+		return false;
+	put_operator(sum->p, &sum->n, term->op, 1);
+	put_constant(sum->p, &sum->n, 1.0, 2);
+	for (i = 0; i < n; i++) {
+		if (found_var(&p[factors[i].start], factors[i].end - factors[i].start, v))
+			continue;
+		put_operator(sum->p, &sum->n, factors[i].op, 2);
+		put_expression(sum->p, &sum->n, &p[factors[i].start], factors[i].end - factors[i].start, 3);
+	}
+	return true;
+}
+
+/*
+ * If a factor is b^(c*x) with x for variable "v", set k to c*ln(b), so that it is e^(k*x): for 1/b^(c*x) it is negative.
+ * If "self" is true, the factor has to be x^(c*x) instead, and k is c.
+ *
+ * Return false if it is something else, or too large.
+ */
+static int
+get_exponent (token_type *p, part_type *factor, long v, int self, short_type *k)
+{
+	part_type	parts[MAX_PARTS];
+	int		i, n, loc, found = false;
+
+	loc = outer_operator(p, factor->start, factor->end);
+	if (loc == 0 || p[loc].token.operatr != POWER || 2 * (factor->end - factor->start) + 8 > ARR_CNT(k->p))
+		return false;
+	if (self ? (loc != factor->start + 1 || p[factor->start].kind != VARIABLE || p[factor->start].token.variable != v)
+	    : found_var(&p[factor->start], loc - factor->start, v))
+		return false;
+	k->n = 0;
+	put_constant(k->p, &k->n, (factor->op == DIVIDE) ? -1.0 : 1.0, 2);
+	n = split_parts(p, loc + 1, factor->end, TIMES, DIVIDE, parts);
+	for (i = 0; i < n; i++) {
+		if (!found_var(&p[parts[i].start], parts[i].end - parts[i].start, v)) {
+			put_operator(k->p, &k->n, parts[i].op, 2);
+			put_expression(k->p, &k->n, &p[parts[i].start], parts[i].end - parts[i].start, 3);
+		} else if (found || parts[i].op == DIVIDE || parts[i].end != parts[i].start + 1) {
+			return false;
+		} else {
+			found = true;
+		}
+	}
+	if (!self && (p[factor->start].kind != VARIABLE || p[factor->start].token.variable != V_E || loc != factor->start + 1)) {
+		put_operator(k->p, &k->n, TIMES, 2);
+		put_expression(k->p, &k->n, &p[factor->start], loc - factor->start, 4);
+		put_operation(k->p, &k->n, LOGARITHM, 1.0, 3);
+	}
+	return found;
+}
+
+/*
+ * Make k*x*ln(x) - ln(b/a) of a*x^(k*x) - b, with x for variable "v", which is in only one of the terms.
+ *
+ * Return true if the expression has this form.
+ */
+static int
+log_of_self_power (long v, token_type *p, int *np)
+{
+	part_type	terms[MAX_PARTS], factors[MAX_PARTS];
+	short_type	k;
+	int		i, j, n, n_terms, power = -1;
+
+	n_terms = split_parts(p, 0, *np, PLUS, MINUS, terms);
+	for (i = -1, j = 0; j < n_terms; j++) {
+		if (found_var(&p[terms[j].start], terms[j].end - terms[j].start, v)) {
+			if (i >= 0)
+				return false;
+			i = j;
+		}
+	}
+	if (i < 0 || n_terms < 2)
+		return false;
+	n = split_parts(p, terms[i].start, terms[i].end, TIMES, DIVIDE, factors);
+	for (j = 0; j < n; j++) {
+		if (!found_var(&p[factors[j].start], factors[j].end - factors[j].start, v))
+			continue;
+		if (power >= 0 || !get_exponent(p, &factors[j], v, true, &k))
+			return false;
+		power = j;
+	}
+	if (power < 0)
+		return false;
+	n_tlhs = 0;
+	put_expression(tlhs, &n_tlhs, k.p, k.n, 3);
+	put_operator(tlhs, &n_tlhs, TIMES, 2);
+	put_variable(tlhs, &n_tlhs, v, 2);
+	put_operator(tlhs, &n_tlhs, TIMES, 2);
+	put_variable(tlhs, &n_tlhs, v, 4);
+	put_operation(tlhs, &n_tlhs, LOGARITHM, 1.0, 3);
+	put_operator(tlhs, &n_tlhs, MINUS, 1);
+	put_constant(tlhs, &n_tlhs, 0.0, 5);
+	for (j = 0; j < n_terms; j++) {
+		if (j != i) {
+			put_operator(tlhs, &n_tlhs, (terms[j].op == terms[i].op) ? MINUS : PLUS, 5);
+			put_expression(tlhs, &n_tlhs, &p[terms[j].start], terms[j].end - terms[j].start, 6);
+		}
+	}
+	for (j = 0; j < n; j++) {
+		if (j != power) {
+			put_operator(tlhs, &n_tlhs, (factors[j].op == TIMES) ? DIVIDE : TIMES, 4);
+			put_expression(tlhs, &n_tlhs, &p[factors[j].start], factors[j].end - factors[j].start, 5);
+		}
+	}
+	put_operation(tlhs, &n_tlhs, LOGARITHM, 1.0, 2);
+	blt(p, tlhs, n_tlhs * sizeof(token_type));
+	*np = n_tlhs;
+	return true;
+}
+
+/*
+ * Append the solution of m*e^(k*x) + b*x + s = 0 to an expression, which is -s/b - w(m*k/b*e^(-k*s/b))/k,
+ * or with "sign" 1 instead of -1 that of (b*x + s)*e^(k*x) + m = 0, which is -s/b + w(-m*k/b*e^(k*s/b))/k.
+ * "op" is the branch of the Lambert W function, and "level" that of the expression.
+ */
+static void
+put_lambert (token_type *p, int *np, int level, int op, double sign, short_type *m, short_type *b, short_type *s, short_type *k)
+{
+	put_constant(p, np, -1.0, level + 1);
+	put_operator(p, np, TIMES, level + 1);
+	put_expression(p, np, s->p, s->n, level + 2);
+	put_operator(p, np, DIVIDE, level + 1);
+	put_expression(p, np, b->p, b->n, level + 2);
+	put_operator(p, np, PLUS, level);
+	put_constant(p, np, sign, level + 1);
+	put_operator(p, np, TIMES, level + 1);
+	put_constant(p, np, -sign, level + 3);
+	put_operator(p, np, TIMES, level + 3);
+	put_expression(p, np, m->p, m->n, level + 4);
+	put_operator(p, np, TIMES, level + 3);
+	put_expression(p, np, k->p, k->n, level + 4);
+	put_operator(p, np, DIVIDE, level + 3);
+	put_expression(p, np, b->p, b->n, level + 4);
+	put_operator(p, np, TIMES, level + 3);
+	put_variable(p, np, V_E, level + 4);
+	put_operator(p, np, POWER, level + 4);
+	put_constant(p, np, sign, level + 5);
+	put_operator(p, np, TIMES, level + 5);
+	put_expression(p, np, k->p, k->n, level + 6);
+	put_operator(p, np, TIMES, level + 5);
+	put_expression(p, np, s->p, s->n, level + 6);
+	put_operator(p, np, DIVIDE, level + 5);
+	put_expression(p, np, b->p, b->n, level + 6);
+	put_operation(p, np, op, 1.0, level + 2);
+	put_operator(p, np, DIVIDE, level + 1);
+	put_expression(p, np, k->p, k->n, level + 2);
+}
+
+/*
+ * Solve what the Lambert W function is made for, with x for variable "v" and any a, b, c and k without it:
+ * (a*x + b)*e^(k*x) = c, and a*e^(k*x) = b*x + c. If x is in logarithms, like in a*ln(x) = b*x + c
+ * and x*ln(x) = c, it is solved for ln(x) in the same way, and x^x = c is x*ln(x) = ln(c).
+ *
+ * Return true if the equation has this form, it is solved then.
+ */
+static int
+solve_lambert (long v, token_type *leftp, int *leftnp, token_type *rightp, int *rightnp)
+{
+	part_type	terms[MAX_PARTS], factors[MAX_PARTS];
+	lambert_type	l;
+	short_type	k, *sum, *m, *b, *s;
+	long		x = v;
+	double		ratio, sign;
+	int		i, j, n, n_factors, linear, power, level;
+
+	make_difference(leftp, leftnp, rightp, *rightnp, true);
+	if (v != V_LOG) {
+		if (log_of_self_power(v, leftp, leftnp) | split_logarithms(v, leftp, leftnp))
+			expand_side(leftp, leftnp, true);
+		for (i = 1; i < *leftnp; i += 2) {
+			if (leftp[i].token.operatr == LOGARITHM && leftp[i-1].kind == VARIABLE && leftp[i-1].token.variable == v
+			    && (i == 1 || leftp[i-2].level < leftp[i].level)) {
+				scratch[0].level = 1;
+				scratch[0].kind = VARIABLE;
+				scratch[0].token.variable = V_LOG;
+				replace_part(leftp, leftnp, i - 1, i + 2, 1);
+				x = V_LOG;
+			}
+		}
+		if (x == V_LOG) {			/* all other x are e^ln(x) */
+			n = 0;
+			put_variable(scratch, &n, V_E, 1);
+			put_operator(scratch, &n, POWER, 1);
+			put_variable(scratch, &n, V_LOG, 1);
+			if (subst_var_with_exp(leftp, leftnp, scratch, n, v)) {
+				simp_loop(leftp, leftnp);
+				expand_side(leftp, leftnp, true);
+			}
+		}
+	}
+	l.with_both.n = l.with_power.n = l.with_x.n = l.rest.n = l.k.n = 0;
+	l.n_both = l.n_power = l.n_x = l.n_rest = 0;
+	put_constant(l.with_both.p, &l.with_both.n, 0.0, 1);
+	put_constant(l.with_power.p, &l.with_power.n, 0.0, 1);
+	put_constant(l.with_x.p, &l.with_x.n, 0.0, 1);
+	put_constant(l.rest.p, &l.rest.n, 0.0, 1);
+	n = split_parts(leftp, 0, *leftnp, PLUS, MINUS, terms);
+	if (n == 0)
+		return false;
+	for (i = 0; i < n; i++) {
+		n_factors = split_parts(leftp, terms[i].start, terms[i].end, TIMES, DIVIDE, factors);
+		if (n_factors == 0)
+			return false;
+		linear = power = false;
+		for (j = 0; j < n_factors; j++) {
+			if (!found_var(&leftp[factors[j].start], factors[j].end - factors[j].start, x))
+				continue;
+			if (factors[j].end == factors[j].start + 1) {
+				if (linear || factors[j].op == DIVIDE)
+					return false;
+				linear = true;
+			} else {
+				if (power || !get_exponent(leftp, &factors[j], x, false, &k))
+					return false;
+				power = true;
+				if (l.k.n == 0)
+					l.k = k;
+				else if (!get_ratio(k.p, k.n, l.k.p, l.k.n, &ratio) || ratio != 1.0)
+					return false;
+			}
+		}
+		if (linear && power) {
+			sum = &l.with_both;
+			l.n_both++;
+		} else if (power) {
+			sum = &l.with_power;
+			l.n_power++;
+		} else if (linear) {
+			sum = &l.with_x;
+			l.n_x++;
+		} else {
+			sum = &l.rest;
+			l.n_rest++;
+		}
+		if (!add_coefficient(sum, leftp, &terms[i], factors, n_factors, x))
+			return false;
+	}
+	if (l.n_both && !l.n_x && l.n_rest) {		/* (b*x + s)*e^(k*x) + m = 0 */
+		sign = 1.0;
+		m = &l.rest;
+		b = &l.with_both;
+		s = &l.with_power;
+	} else if (l.n_power && l.n_x && !l.n_both) {	/* m*e^(k*x) + b*x + s = 0 */
+		sign = -1.0;
+		m = &l.with_power;
+		b = &l.with_x;
+		s = &l.rest;
+	} else {
+		return false;
+	}
+	level = (x == V_LOG) ? 2 : 1;
+#if	LIBRARY
+	n_tlhs = 0;
+	put_variable(tlhs, &n_tlhs, v, 2);
+	put_operator(tlhs, &n_tlhs, MINUS, 1);
+	if (x == V_LOG) {
+		put_variable(tlhs, &n_tlhs, V_E, 2);
+		put_operator(tlhs, &n_tlhs, POWER, 2);
+	}
+	put_lambert(tlhs, &n_tlhs, level + 1, LAMBERTWM1, sign, m, b, s, &l.k);
+	blt(scratch, tlhs, n_tlhs * sizeof(token_type));	/* solving uses tlhs[] */
+	add_solution(v, scratch, n_tlhs, NULL);
+#else
+	warning(_("There may be another solution, with the lower branch of the Lambert W function."));
+#endif
+	*leftnp = 0;
+	put_variable(leftp, leftnp, v, 1);
+	*rightnp = 0;
+	if (x == V_LOG) {
+		put_variable(rightp, rightnp, V_E, 1);
+		put_operator(rightp, rightnp, POWER, 1);
+	}
+	put_lambert(rightp, rightnp, level, LAMBERTW, sign, m, b, s, &l.k);
+	return true;
+}
+
 /*
  * Try to solve an equation for variable "v" in one of the ways above, which transform it.
  * "method" is from 1 to SOLVE_METHODS. For the return value see solve_sub(), 0 if this way is not possible.
@@ -2318,6 +2615,8 @@ solve_by_method (int method, long v, token_type *leftp, int *leftnp, token_type 
 	switch (method) {
 	case 9:
 		return solve_factors(v, leftp, leftnp, rightp, rightnp);
+	case 10:
+		return solve_lambert(v, leftp, leftnp, rightp, rightnp);
 	case 1:
 /* There is no product in y = f(x), so don't waste time with it: */
 		if ((!found_var(leftp, *leftnp, v) && !is_zero(leftp, *leftnp))
@@ -2802,9 +3101,24 @@ g_of_f (
 		if (*side2np + 20 > n_tokens) {
 			error_huge();
 		}
+		if (op == DIGAMMA)
+			return false;		/* it has no inverse */
 		*side1np = (operandp - 1) - side1p;
 		if (op == ARCSINH) {
 			make_sinh(side2p, side2np);
+			return true;
+		}
+		if (op == LAMBERTW || op == LAMBERTWM1) {	/* w(u) = c is u = c*e^c, for a c that this branch has */
+			operandn = *side2np;
+			if (operandn > n_tokens)
+				error_huge();
+			blt(scratch, side2p, operandn * sizeof(token_type));
+			*side2np = 0;
+			put_expression(side2p, side2np, scratch, operandn, 2);
+			put_operator(side2p, side2np, TIMES, 1);
+			put_variable(side2p, side2np, V_E, 2);
+			put_operator(side2p, side2np, POWER, 2);
+			put_expression(side2p, side2np, scratch, operandn, 3);
 			return true;
 		}
 		for (p2 = side2p; p2 < &side2p[*side2np]; p2++) {
@@ -3228,6 +3542,26 @@ eval_operator (approx_type a, int op, approx_type b)
 		r.value = asinh(a.value);
 		d = max(fabs(a.value) - a.error, 0.0);
 		r.error = a.error / sqrt(1.0 + d * d);
+		break;
+	case LAMBERTW:
+	case LAMBERTWM1:
+		d = a.value + exp(-1.0);			/* the distance to where the branches meet, with slope infinity */
+		if (d <= a.error && d >= -a.error) {
+			r.value = -1.0;
+			r.error = sqrt(4.0 * M_E * a.error);
+		} else if (d > 0.0 && (op == LAMBERTW || a.value + a.error < 0.0)) {
+			r.value = function_value(op, a.value);
+			r.error = 2.0 * a.error / fabs(a.value + exp(r.value));		/* the slope is 1/(a+e^w) */
+			if (d < 4.0 * a.error)
+				r.error = sqrt(4.0 * M_E * (d + a.error));
+		}
+		break;
+	case DIGAMMA:
+		d = max(a.error, 1e-6 * (1.0 + fabs(a.value)));
+		if (a.value - d > 0.0 || floor(a.value - d) == floor(a.value + d)) {	/* no pole within reach */
+			r.value = digamma_of(a.value);
+			r.error = fabs(digamma_of(a.value + d) - digamma_of(a.value - d)) * a.error / d;
+		}
 		break;
 	case SINE:
 	case COSINE:

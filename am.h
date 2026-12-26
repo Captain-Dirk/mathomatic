@@ -94,6 +94,7 @@ typedef union {
 #define	V_SUBST		6L	/* stands for an expression while solving, see solve_by_method(), */
 #define	V_SINE		7L	/* for the sine of an angle, */
 #define	V_COSINE	8L	/* and for its cosine */
+#define	V_LOG		9L	/* for the logarithm of the solve variable, see solve_lambert() */
 #define	V_INTEGER_PREFIX	"integer"	/* prefix for the integer variable type */
 	int	operatr;	/* internal storage for Mathomatic operators */
 /* Valid operators follow (in precedence order), 0 is reserved for no operator: */
@@ -110,12 +111,15 @@ typedef union {
 #define	NORMCDF		11	/* normal distribution: the probability of a value below a, stored like ln(a) */
 #define	NORMINV		12	/* its inverse */
 #define	ARCSINH		13	/* inverse hyperbolic sine, stored like ln(a), sinh() itself is converted to powers of e */
-#define	SINE		14	/* trigonometric functions of an angle in radians, stored like ln(a) */
-#define	COSINE		15
-#define	TANGENT		16
-#define	ARCSINE		17	/* their inverses */
-#define	ARCCOSINE	18
-#define	ARCTANGENT	19
+#define	LAMBERTW	14	/* Lambert W function: the w >= -1 with w*e^w = a, stored like ln(a) */
+#define	LAMBERTWM1	15	/* its lower branch, which is the w <= -1 */
+#define	DIGAMMA		16	/* the derivative of ln((a-1)!), stored like ln(a) */
+#define	SINE		17	/* trigonometric functions of an angle in radians, stored like ln(a) */
+#define	COSINE		18
+#define	TANGENT		19
+#define	ARCSINE		20	/* their inverses */
+#define	ARCCOSINE	21
+#define	ARCTANGENT	22
 #define	IS_FUNCTION(op)	((op) >= LOGARITHM)
 #define	IS_TRIG(op)	((op) >= SINE)
 #define	IS_ANGLE(op)	((op) >= SINE && (op) <= TANGENT)	/* a function of an angle */

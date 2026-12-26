@@ -168,9 +168,12 @@ d_recurse (token_type *equation, int *np, int loc, int level, long v)
 			equation[i].level++;
 		}
 		return(d_recurse(equation, np, loc, level + 1, v));
+	case FACTORIAL:
 	case NORMCDF:
 	case NORMINV:
 	case ARCSINH:
+	case LAMBERTW:
+	case LAMBERTWM1:
 	case SINE:
 	case COSINE:
 	case TANGENT:
@@ -179,11 +182,29 @@ d_recurse (token_type *equation, int *np, int loc, int level, long v)
 	case ARCTANGENT:
 /* Differentiate a function: d(f(u)) = f'(u)*d(u). */
 		n = oploc - loc;
-		if (*np + n + 24 > n_tokens) {
+		if (*np + 2 * n + 24 > n_tokens) {
 			error_huge();
 		}
 		j = 0;
 		switch (op) {
+		case FACTORIAL:		/* u!*digamma(u+1) */
+			put_expression(scratch, &j, &equation[loc], n, level + 3);
+			put_operation(scratch, &j, FACTORIAL, 1.0, level + 2);
+			put_operator(scratch, &j, TIMES, level + 1);
+			put_expression(scratch, &j, &equation[loc], n, level + 4);
+			put_operation(scratch, &j, PLUS, 1.0, level + 3);
+			put_operation(scratch, &j, DIGAMMA, 1.0, level + 2);
+			break;
+		case LAMBERTW:		/* (u+e^w(u))^-1, which is also right at 0 */
+		case LAMBERTWM1:
+			put_expression(scratch, &j, &equation[loc], n, level + 3);
+			put_operator(scratch, &j, PLUS, level + 2);
+			put_variable(scratch, &j, V_E, level + 3);
+			put_operator(scratch, &j, POWER, level + 3);
+			put_expression(scratch, &j, &equation[loc], n, level + 5);
+			put_operation(scratch, &j, op, 1.0, level + 4);
+			put_operation(scratch, &j, POWER, -1.0, level + 1);
+			break;
 		case NORMCDF:		/* (2*pi)^(-1/2)*e^(u^2*-1/2) */
 		case NORMINV:		/* (2*pi)^(1/2)*e^(norminv(u)^2*1/2) */
 			put_constant(scratch, &j, 2.0, level + 2);

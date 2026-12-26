@@ -604,6 +604,12 @@ code_task (void *argument)
 		if (e->shown[i].token.operatr == NORMCDF || e->shown[i].token.operatr == NORMINV)
 			fail(MATHO_BAD_ARGUMENT, "Java has no function for the normal distribution.");
 	}
+	for (i = 1; language != C && i < e->n_shown; i += 2) {
+		if (e->shown[i].token.operatr == LAMBERTW || e->shown[i].token.operatr == LAMBERTWM1)
+			fail(MATHO_BAD_ARGUMENT, "This language has no Lambert W function.");
+		if (e->shown[i].token.operatr == DIGAMMA)
+			fail(MATHO_BAD_ARGUMENT, "This language has no digamma function.");
+	}
 	en = next_espace();
 	load_side(lhs[en], &n_lhs[en], e->shown, e->n_shown);
 	free(e->code);
@@ -623,6 +629,12 @@ matho_code (const matho_expression *expression, matho_language language, const c
 	a.language = language;
 	a.names = names;
 	return run(code_task, &a, error) ? expression->code : NULL;
+}
+
+EXPORT const char *
+matho_function_code (const char *name)
+{
+	return name ? function_source(name) : NULL;
 }
 
 /* How a power with a constant exponent is calculated, in the same way as the code from list_code() does it: */
