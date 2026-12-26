@@ -548,6 +548,14 @@ main(void)
 	expect("7-5*X^(1/2)-7*X+5*X^(3/2)=0", "X", "49/25; 1");
 	expect("98-98*X^(1/2)-2*X+2*X^(3/2)=0", "X", "1; 49");
 	expect_status("X^3+A*X+1=0", "X", MATHO_UNSOLVED);	/* one real root or three, depending on A */
+/* The quartic formula, for numbers as coefficients: */
+	expect("X^4+4*X^3+2*X^2-4*X-2=0", "X",
+	    "((2 + (3^(1/2)))^(1/2)) - 1; -1*(((2 - (3^(1/2)))^(1/2)) + 1); ((2 - (3^(1/2)))^(1/2)) - 1; -1*(((2 + (3^(1/2)))^(1/2)) + 1)");
+	expect_value("X^4+X-1=0", "X", NULL, 0.72449195900051561);
+	expect("X^4+6*X^3+3*X^2-X-2=0", "X", "0.6093520950452816; -5.42561954054158");	/* numbers too large for a formula */
+	expect("X^5-X^4-X^2+2*X-1=0", "X", "1");					/* (X-1)*(X^4-X+1) */
+	expect_status("X^4+X+1=0", "X", MATHO_UNSOLVED);
+	expect_status("Y=X^4+X", "X", MATHO_UNSOLVED);		/* two real roots or none, depending on Y */
 	expect_status("X-(X^2+1)^(1/2)=(4*X^2+1)^(1/2)", "X", MATHO_NO_SOLUTION);
 	expect("Y=exp(asinh(X))", "Y", "e^asinh(X)");
 	expect("Y=3*sinh(-asinh(X))+A", "Y", "A - (3*X)");
