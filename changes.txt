@@ -555,6 +555,17 @@ CHANGES MADE TO MATHOMATIC 17.0.0 TO BRING IT UP TO VERSION 17.0.1:
 
 Mathomatic version 17.0.1.
 
-This is the last version with the library interface around matho_process().
+CHANGES MADE TO MATHOMATIC 17.0.1 TO BRING IT UP TO VERSION 17.0.2:
+
+12/26/26 - Compiled with "-O3 -ffast-math", factoring an integer could end with
+           "Internal error factoring integers": the compiler multiplies with
+           the reciprocal instead of dividing, and 443/443 is not 1 then.
+           An expression with the root of such a number, like 443^(1/2)*x,
+           could not be simplified. "tests/lib_test.sh" runs the library
+           test with the library compiled that way, too.
+
+Mathomatic version 17.0.2.
+
+Version 17 is the last one with the library interface around matho_process().
 New development is in the branch "master", which starts with version 18.0.0 and
 has a different, incompatible library interface. Here only bugs are fixed.

@@ -127,6 +127,10 @@ main(void)
 	expect("Y=(A-B)/(B-A)^.5", "simplify", NULL, "Y = -1*((B - A)^(1/2))");
 	expect("Y=(-((-X)^3))^1.5", "simplify", NULL, "Y = X^(9/2)");
 
+	/* an integer to factor, which fails if a compiler multiplies with the reciprocal instead of dividing */
+	expect("Y=443^(1/2)*X", "simplify", NULL, "Y = (443^(1/2))*X");
+	expect("Y=(7*443^2)^(1/2)*X", "simplify", NULL, "Y = 443*(7^(1/2))*X");
+
 	/* code */
 	check("ten factorials in C", parse("P=A!+B!+C!+D!+F!+G!+H!+J!+K!+M!") && run(0, "code c")
 	    && !strstr(result, "factorial") && strstr(result, "tgamma(M + 1.0)"));

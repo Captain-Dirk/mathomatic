@@ -36,4 +36,26 @@ fi
 wait $! || rv=1
 cat "$TMP/score"
 "$CC" -O1 -w -o "$TMP/code" "$TMP/code.c" -lm && "$TMP/code" || rv=1
+
+# The library once more, as a program with fast arithmetic compiles it. It has to tell NaN and infinity
+# from numbers, so -fno-finite-math-only is the least it needs:
+FAST="-O3 -ffast-math -fno-finite-math-only"
+mkdir "$TMP/fast.d"
+for f in *.c lib/lib.c; do
+	case $f in main.c) continue;; esac
+	"$CC" $FAST -w -c -DLIBRARY=1 -DSECURE=1 -DHELP=0 -DSHARED_LIB=1 -DVERSION="\"`cat VERSION`\"" \
+	    -I. -Ilib -o "$TMP/fast.d/`basename $f .c`.o" $f 2>/dev/null &
+done
+wait
+if "$CC" -O2 -w -DSHARED_LIB=1 -Ilib -o "$TMP/fast.d/lib_test" tests/lib_test.c "$TMP"/fast.d/*.o -lm 2>/dev/null; then
+	if "$TMP/fast.d/lib_test" >"$TMP/fast.d/out" 2>&1; then
+		echo "ok: the library compiled with $FAST"
+	else
+		grep -v '^ok: \|^skipped: ' "$TMP/fast.d/out"
+		echo "FAIL: the library compiled with $FAST"
+		rv=1
+	fi
+else
+	echo "skipped: the compiler has no -ffast-math"
+fi
 exit $rv
