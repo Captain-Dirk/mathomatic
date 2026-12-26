@@ -247,6 +247,249 @@ test_iteration(void)
 	matho_relation_free(r);
 }
 
+/*
+ * The functions that math.h does not have, against values that were calculated with 30 digits.
+ */
+static void
+test_functions(void)
+{
+	static const struct {
+		const char	*function;
+		double		x, expected;
+	} values[] = {
+		{ "lambertw", -0.36, -0.806084315970817624 },
+		{ "lambertw", -0.25, -0.357402956181388903 },
+		{ "lambertw", -0.1, -0.111832559158962972 },
+		{ "lambertw", 0.5, 0.351733711249195826 },
+		{ "lambertw", 1.0, 0.567143290409783873 },
+		{ "lambertw", 10.0, 1.74552800274069938 },
+		{ "lambertw", 100000.0, 9.28457142862210898 },
+		{ "lambertwm1", -0.36, -1.22277013397850616 },
+		{ "lambertwm1", -0.25, -2.15329236411034965 },
+		{ "lambertwm1", -0.1, -3.57715206395729714 },
+		{ "lambertwm1", -0.01, -6.47277512439400467 },
+		{ "lambertwm1", -1e-05, -14.1636008158101829 },
+		{ "digamma", 0.1, -10.4237549404110762 },
+		{ "digamma", 0.5, -1.96351002602142348 },
+		{ "digamma", 1.0, -0.577215664901532861 },
+		{ "digamma", 1.5, 0.0364899739785765206 },
+		{ "digamma", 2.0, 0.422784335098467139 },
+		{ "digamma", 10.5, 2.30300103429768638 },
+		{ "digamma", 100.0, 4.6001618527380874 },
+		{ "digamma", -0.5, 0.0364899739785765206 },
+		{ "digamma", -2.5, 1.10315664064524319 },
+		{ "norminv", 1e-10, -6.3613409024040562 },
+		{ "norminv", 0.001, -3.09023230616781354 },
+		{ "norminv", 0.025, -1.95996398454005421 },
+		{ "norminv", 0.3, -0.524400512708040816 },
+		{ "norminv", 0.9, 1.28155156554460059 },
+		{ "norminv", 0.999, 3.09023230616781328 }
+	};
+	static const double	nowhere[] = { -1.0, 0.5, 0.0, -3.0, 2.0 };	/* where these four are not real, or infinite */
+	matho_error		error;
+	matho_relation		*r;
+	const matho_expression	*e;
+	char			relation[100];
+	double			x[2], d;
+	int			i, bad = 0;
+
+	result[0] = '\0';
+	x[0] = 0.0;
+	for (i = 0; i < (int) (sizeof(values) / sizeof(values[0])); i++) {
+		snprintf(relation, sizeof(relation), "Y=%s(X)", values[i].function);
+		r = matho_relation_new(relation, NULL, &error);
+		e = matho_solve(r, 0, &error);
+		x[1] = values[i].x;
+		d = matho_value(e, x);
+		if (!(fabs(d - values[i].expected) <= 1e-14 * (fabs(values[i].expected) + 0.1))) {
+			snprintf(relation, sizeof(relation), "%s(%g) = %.17g, not %.17g; ", values[i].function, values[i].x, d, values[i].expected);
+			add(relation);
+			bad++;
+		}
+		matho_relation_free(r);
+	}
+	check("values of lambertw(), lambertwm1(), digamma() and norminv()", bad == 0);
+	r = matho_relation_new("Y=lambertw(A)+lambertwm1(B)+lambertwm1(C)+digamma(D)+norminv(E)", NULL, &error);
+	e = matho_derivative(matho_residual(r, &error), 0, &error);	/* 1, only to have the variables */
+	for (i = 1; i <= 5; i++) {
+		e = matho_solve(r, i, &error);		/* never used: the point is what each function is alone */
+	}
+	matho_relation_free(r);
+	bad = 0;
+	for (i = 0; i < 5; i++) {
+		static const char	*const functions[] = { "lambertw", "lambertwm1", "lambertwm1", "digamma", "norminv" };
+
+		snprintf(relation, sizeof(relation), "Y=%s(X)", functions[i]);
+		r = matho_relation_new(relation, NULL, &error);
+		x[1] = nowhere[i];
+		d = matho_value(matho_solve(r, 0, &error), x);
+		bad += (isfinite(d) != 0);
+		matho_relation_free(r);
+	}
+	snprintf(result, sizeof(result), "%d are finite", bad);
+	check("where these functions have no value", bad == 0);
+}
+
+/*
+ * Polynomials of degree 4 with random numbers as coefficients: each root has to be one, and where the
+ * polynomial changes its sign there has to be a root, if there are any.
+ */
+static void
+test_quartics(void)
+{
+	matho_error		error;
+	matho_relation		*r;
+	const matho_expression	*e;
+	char			relation[200];
+	unsigned long		seed = 7;
+	double			roots[8], x, y, before, size, bound, step;
+	int			c[5], i, k, n, solved = 0, wrong = 0, missing = 0, given_up = 0, changes;
+
+	result[0] = '\0';
+	for (k = 0; k < 300; k++) {
+		for (i = 0; i < 5; i++) {
+			seed = (seed * 1103515245UL + 12345UL) & 0x7fffffffUL;
+			c[i] = (int) ((seed >> 8) % 19) - 9;
+		}
+		if (c[0] == 0 || c[4] == 0)
+			continue;
+		snprintf(relation, sizeof(relation), "(%d)*X^4+(%d)*X^3+(%d)*X^2+(%d)*X+(%d)=0", c[4], c[3], c[2], c[1], c[0]);
+		r = matho_relation_new(relation, NULL, &error);
+		for (n = 0, e = matho_solve(r, 0, &error); e && n < 8; e = matho_next(e)) {
+			x = roots[n++] = matho_value(e, NULL);
+			for (i = 4, y = size = 0.0; i >= 0; i--) {
+				y = y * x + c[i];
+				size = size * fabs(x) + abs(c[i]);
+			}
+			if (!(fabs(y) <= 1e-9 * size)) {
+				wrong++;
+				add(relation);
+				add(" has a wrong root; ");
+			}
+		}
+		solved += (n > 0);
+		bound = 10.0 / abs(c[4]) + 1.0;		/* all roots are within this */
+		step = bound / 4000.0;
+		for (x = -bound, before = 0.0, changes = 0; x <= bound; x += step) {
+			for (i = 4, y = 0.0; i >= 0; i--)
+				y = y * x + c[i];
+			if (y != 0.0 && before != 0.0 && (y < 0.0) != (before < 0.0)) {
+				changes++;
+				for (i = 0; i < n && !(roots[i] >= x - 2.0 * step && roots[i] <= x + step); i++)
+					;
+				if (n > 0 && i >= n) {
+					missing++;
+					add(relation);
+					add(" lacks a root; ");
+				}
+			}
+			if (y != 0.0)
+				before = y;
+		}
+		given_up += (n == 0 && changes > 0);
+		matho_relation_free(r);
+	}
+	if (result[0] == '\0')
+		snprintf(result, sizeof(result), "%d solved, %d with roots not solved", solved, given_up);
+	check("quartics with numbers as coefficients", wrong == 0 && missing == 0 && solved >= 190 && given_up == 0);
+}
+
+/*
+ * Three linear relations with random numbers, for three variables.
+ */
+static void
+test_linear_systems(void)
+{
+	static const char	*const names[] = { "X", "Y", "Z", NULL };
+	static const int	variables[] = { 0, 1, 2 };
+	matho_error		error;
+	matho_relation		*r[3];
+	const matho_expression	*roots[3];
+	char			relation[200];
+	unsigned long		seed = 11;
+	double			a[3][4], v[3], det;
+	int			i, j, k, n = 0, bad = 0;
+
+	for (k = 0; k < 60; k++) {
+		for (i = 0; i < 3; i++) {
+			for (j = 0; j < 4; j++) {
+				seed = (seed * 1103515245UL + 12345UL) & 0x7fffffffUL;
+				a[i][j] = (double) ((int) ((seed >> 8) % 11) - 5);
+			}
+		}
+		det = a[0][0] * (a[1][1] * a[2][2] - a[1][2] * a[2][1]) - a[0][1] * (a[1][0] * a[2][2] - a[1][2] * a[2][0])
+		    + a[0][2] * (a[1][0] * a[2][1] - a[1][1] * a[2][0]);
+		if (det == 0.0)
+			continue;
+		for (i = 0; i < 3; i++) {
+			snprintf(relation, sizeof(relation), "(%g)*X+(%g)*Y+(%g)*Z=%g", a[i][0], a[i][1], a[i][2], a[i][3]);
+			r[i] = matho_relation_new(relation, names, &error);
+		}
+		n++;
+		if (matho_solve_system(r, variables, 3, roots, &error)) {
+			for (i = 0; i < 3; i++)
+				v[i] = matho_value(roots[i], v);
+			for (i = 0; i < 3; i++) {
+				if (!(fabs(a[i][0] * v[0] + a[i][1] * v[1] + a[i][2] * v[2] - a[i][3]) <= 1e-9))
+					break;
+			}
+			bad += (i < 3);
+		} else {
+			bad++;
+		}
+		for (i = 0; i < 3; i++)
+			matho_relation_free(r[i]);
+	}
+	snprintf(result, sizeof(result), "%d of %d", bad, n);
+	check("three linear relations with random numbers", bad == 0 && n >= 40);
+}
+
+/*
+ * Relations without a formula for a variable: matho_root() finds it from a start that is 30 % off.
+ * The first variable is on the left side and is calculated from the others.
+ */
+static void
+test_roots(void)
+{
+	static const struct {
+		const char	*relation;
+		int		variable;
+		double		x[5];
+	} all[] = {
+		{ "Y=sin(X)+X", 1, { 0.0, 0.7 } },
+		{ "Y=X^5+X+A", 1, { 0.0, 1.2, 0.5 } },
+		{ "PV=C*(1-(1+R)^(-N))/R", 2, { 0.0, 100.0, 0.05, 10.0 } },
+		{ "Y=exp(X)+X^2", 1, { 0.0, 0.8 } },
+		{ "Y=X*ln(X)+X^2", 1, { 0.0, 2.0 } },
+		{ "P=C/(1+Y)+C/(1+Y)^2+C/(1+Y)^3+C/(1+Y)^4+(100+C)/(1+Y)^5", 2, { 0.0, 2.5, 0.024 } },
+		{ "Y=normcdf(X)+X/10", 1, { 0.0, 0.3 } }
+	};
+	matho_error		error;
+	matho_relation		*r;
+	const matho_expression	*residual, *slope;
+	double			x[5], wanted, root;
+	int			i, bad = 0;
+
+	result[0] = '\0';
+	for (i = 0; i < (int) (sizeof(all) / sizeof(all[0])); i++) {
+		r = matho_relation_new(all[i].relation, NULL, &error);
+		residual = matho_residual(r, &error);
+		slope = matho_derivative(residual, all[i].variable, &error);
+		memcpy(x, all[i].x, sizeof(x));
+		x[0] = -matho_value(residual, x);
+		wanted = x[all[i].variable];
+		x[all[i].variable] = 1.3 * wanted;
+		root = matho_root(residual, slope, all[i].variable, x);
+		if (matho_solve(r, all[i].variable, &error) || !(fabs(root - wanted) <= 1e-12 * fabs(wanted))) {
+			bad++;
+			add(all[i].relation);
+			add("; ");
+		}
+		matho_relation_free(r);
+	}
+	check("roots of relations without a formula", bad == 0);
+}
+
 static void
 test_systems(void)
 {
@@ -1009,8 +1252,12 @@ main(void)
 	check("signal handler of the program is kept", signal(SIGFPE, SIG_DFL) == host_handler);
 	matho_relation_free(r2);
 	matho_relation_free(NULL);
+	test_functions();
+	test_quartics();
 	test_systems();
+	test_linear_systems();
 	test_iteration();
+	test_roots();
 	matho_cleanup();
 	matho_cleanup();
 	if (failures)

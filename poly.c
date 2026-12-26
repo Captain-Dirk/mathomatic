@@ -3797,9 +3797,10 @@ typedef struct {		/* a quartic in v, as t^4+p*t^2+q*t+r with v = t-shift */
 typedef struct {		/* a factor to solve, or a root of a cubic or quartic */
 	rf_poly		f;
 	rf_cubic	*cubic;
-	rf_quartic	*quartic;
+	int		quartic;	/* true if it is a root of the quartic f, which has numbers as coefficients */
 	int		k;	/* which root of a cubic: -1 Cardano's, 0 to 2 those with cosines, 3 the cube root, */
 				/* and of a quartic: 0 to 3 */
+	double		number;	/* the root of the quartic, for the case that its formula has numbers that are too large */
 } rf_item;
 
 static rf_frac
@@ -4016,16 +4017,12 @@ rf_put_cubic_root (token_type *equation, int *np, rf_cubic *cp, int k, int level
 /*
  * The depressed form of the quartic f in v, and the root m of its cubic. With that, the quartic is
  * (t^2 + p/2 + m)^2 = (t*(2*m)^(1/2) - q/(2*(2*m)^(1/2)))^2, the formula of Ferrari.
- *
- * Return which of its four roots are real, as a bit for each, see rf_put_quartic_root(). -1 if that is not known:
- * if the coefficients are not numbers, or two roots are too close to each other.
+ * This fails if the numbers get too large for it.
  */
-static int
+static void
 rf_depress_quartic (rf_poly f, int v, rf_quartic *qp)
 {
 	rf_frac	a = rf_from_poly(rf_coefficient(f, v, 4)), b, c, d, e, b2;
-	double	p, q, r, m, mp, mq, shift, t, size;
-	int	k, real = 0;
 
 	b = rf_monic(f, v, 3, a);
 	c = rf_monic(f, v, 2, a);
@@ -4037,9 +4034,32 @@ rf_depress_quartic (rf_poly f, int v, rf_quartic *qp)
 	qp->q = rf_frac_add(rf_frac_add(rf_frac_scale(rf_frac_mul(b2, b), 1, 8), rf_frac_scale(rf_frac_mul(b, c), 1, 2), -1), d, 1);
 	qp->r = rf_frac_add(rf_frac_add(rf_frac_add(rf_frac_scale(rf_frac_mul(b2, b2), -3, 256), rf_frac_scale(rf_frac_mul(b2, c), 1, 16), 1),
 	    rf_frac_scale(rf_frac_mul(b, d), 1, 4), -1), e, 1);
-	if (!rf_frac_value(qp->p, &p) || !rf_frac_value(qp->q, &q) || !rf_frac_value(qp->r, &r))
-		return -1;
-	if (q == 0.0) {			/* a quadratic in t^2 */
+	if (qp->q.num.n == 0)
+		return;			/* a quadratic in t^2, which needs no m */
+	rf_depress(qp->p, rf_frac_add(rf_frac_scale(rf_frac_mul(qp->p, qp->p), 1, 4), qp->r, -1),
+	    rf_frac_scale(rf_frac_mul(qp->q, qp->q), -1, 8), &qp->m);
+	qp->k = (qp->m.kinds & 1) ? -1 : (qp->m.kinds & 2) ? 0 : 3;
+}
+
+/*
+ * The real roots of a quartic with the numbers c[0] to c[4] as coefficients, by the same formula with numbers.
+ * Root k is the one of rf_put_quartic_root().
+ *
+ * Return which of the four are real, as a bit for each. -1 if that is not known, as two roots are too close to each other.
+ */
+static int
+rf_quartic_numbers (const double *c, double *roots)
+{
+	double	b = c[3] / c[4], c2 = c[2] / c[4], d = c[1] / c[4], e = c[0] / c[4];
+	double	p, q, r, m, mc, md, mp, mq, t, size;
+	int	k, real = 0;
+
+	for (k = 0; k < 4; k++)
+		roots[k] = NAN;
+	p = c2 - 3.0 * b * b / 8.0;
+	q = b * b * b / 8.0 - b * c2 / 2.0 + d;
+	r = -3.0 * b * b * b * b / 256.0 + b * b * c2 / 16.0 - b * d / 4.0 + e;
+	if (fabs(q) <= 1e-12 * (fabs(b * b * b) + fabs(b * c2) + fabs(d))) {	/* a quadratic in t^2 */
 		t = p * p - 4.0 * r;
 		size = p * p + 4.0 * fabs(r);
 		if (fabs(t) < 1e-9 * size)
@@ -4048,26 +4068,25 @@ rf_depress_quartic (rf_poly f, int v, rf_quartic *qp)
 			m = (k & 2) ? -p - sqrt(fabs(t)) : -p + sqrt(fabs(t));
 			if (fabs(m) < 1e-9 * (fabs(p) + sqrt(fabs(t))))
 				return -1;
-			real |= (t > 0.0 && m > 0.0) << k;
+			if (t > 0.0 && m > 0.0) {
+				real |= 1 << k;
+				roots[k] = ((k & 1) ? -1.0 : 1.0) * sqrt(m / 2.0) - b / 4.0;
+			}
 		}
 		return real;
 	}
-	rf_depress(qp->p, rf_frac_add(rf_frac_scale(rf_frac_mul(qp->p, qp->p), 1, 4), qp->r, -1),
-	    rf_frac_scale(rf_frac_mul(qp->q, qp->q), -1, 8), &qp->m);
-	if (!rf_frac_value(qp->m.p, &mp) || !rf_frac_value(qp->m.q, &mq) || !rf_frac_value(qp->m.shift, &shift))
-		return -1;
-	if (qp->m.kinds & 1) {
-		qp->k = -1;
-		t = sqrt(mq * mq / 4.0 + mp * mp * mp / 27.0);
-		m = cbrt(-mq / 2.0 + t) + cbrt(-mq / 2.0 - t);
-	} else if (qp->m.kinds & 2) {
-		qp->k = 0;
-		m = 2.0 * sqrt(-mp / 3.0) * cos(acos(3.0 * mq / (2.0 * mp) * sqrt(-3.0 / mp)) / 3.0);
-	} else {
-		qp->k = 3;
+	mc = p * p / 4.0 - r;			/* the cubic m^3 + p*m^2 + mc*m + md */
+	md = -q * q / 8.0;
+	mp = mc - p * p / 3.0;
+	mq = 2.0 * p * p * p / 27.0 - p * mc / 3.0 + md;
+	t = mq * mq / 4.0 + mp * mp * mp / 27.0;
+	if (mp == 0.0)
 		m = cbrt(-mq);
-	}
-	m -= shift;
+	else if (t > 0.0)
+		m = cbrt(-mq / 2.0 + sqrt(t)) + cbrt(-mq / 2.0 - sqrt(t));
+	else
+		m = 2.0 * sqrt(-mp / 3.0) * cos(acos(3.0 * mq / (2.0 * mp) * sqrt(-3.0 / mp)) / 3.0);
+	m -= p / 3.0;
 	if (!(m > 0.0))
 		return -1;
 	for (k = 0; k < 4; k++) {
@@ -4076,7 +4095,10 @@ rf_depress_quartic (rf_poly f, int v, rf_quartic *qp)
 		t += -2.0 * p - 2.0 * m;
 		if (fabs(t) < 1e-9 * size)
 			return -1;
-		real |= (t > 0.0) << k;
+		if (t > 0.0) {
+			real |= 1 << k;
+			roots[k] = (((k & 1) ? -1.0 : 1.0) * sqrt(2.0 * m) + ((k & 2) ? -1.0 : 1.0) * sqrt(t)) / 2.0 - b / 4.0;
+		}
 	}
 	return real;
 }
@@ -4140,6 +4162,45 @@ rf_put_quartic_root (token_type *equation, int *np, rf_quartic *qp, int k, int l
 }
 
 /*
+ * Append root k of the quartic f in v at "level", as its formula. Return false if the numbers get too large for that,
+ * nothing is appended then.
+ */
+static int
+rf_try_quartic_root (token_type *equation, int *np, rf_poly f, int v, int k, int level)
+{
+	jmp_buf		save_jmp;
+	rf_quartic	q;
+	volatile int	ok = false;
+	const int	n = *np;
+
+	blt(save_jmp, rf_jmp, sizeof(rf_jmp));
+	if (setjmp(rf_jmp) == 0) {
+		rf_depress_quartic(f, v, &q);
+		rf_put_quartic_root(equation, np, &q, k, level);
+		ok = true;
+	} else {
+		*np = n;
+	}
+	blt(rf_jmp, save_jmp, sizeof(rf_jmp));
+	return ok;
+}
+
+/*
+ * Get the coefficients of a polynomial in v of a degree up to 4. Return false if they are not all numbers.
+ */
+static int
+rf_numbers (rf_poly f, int v, double *c)
+{
+	int	k;
+
+	for (k = rf_degree(f, v); k >= 0; k--) {
+		if (!rf_frac_value(rf_from_poly(rf_coefficient(f, v, k)), &c[k]))
+			return false;
+	}
+	return true;
+}
+
+/*
  * A root of a cubic or quartic with numbers as coefficients may come out of its formula as a number,
  * a few rounding errors away from the root. Improve it with Newton's method, so that it passes as a root.
  */
@@ -4149,10 +4210,8 @@ rf_polish (rf_poly f, int v, double *xp)
 	double	c[5], x = *xp, y, slope;
 	int	i, k, d = rf_degree(f, v);
 
-	for (k = 0; k <= d; k++) {
-		if (!rf_frac_value(rf_from_poly(rf_coefficient(f, v, k)), &c[k]))
-			return;
-	}
+	if (!rf_numbers(f, v, c))
+		return;
 	for (i = 0; i < 3; i++) {
 		for (k = d, y = slope = 0.0; k >= 0; k--) {
 			slope = slope * x + y;
@@ -4191,6 +4250,7 @@ polynomial_factors (token_type *p, int n, long v, int *ens, char *inexact, int m
 	rf_frac	r;
 	rf_item	*items, item;
 	rf_frac	lead;
+	double	c[5], numbers[4];
 	int	i, j, k, kv, d, degree, real, n_sqf, n_out = 0, n_items = 0, en;
 
 	if (!rf_start() || setjmp(rf_jmp) != 0)
@@ -4241,18 +4301,19 @@ polynomial_factors (token_type *p, int n, long v, int *ens, char *inexact, int m
 		memset(&item, 0, sizeof(item));
 		item.f = out[i];
 		degree = rf_degree(out[i], kv);
-		if (degree == 4) {
-			item.quartic = (rf_quartic *) rf_alloc(sizeof(rf_quartic));
-			real = rf_depress_quartic(out[i], kv, item.quartic);
+		if (degree == 4 && rf_numbers(out[i], kv, c)) {
+			real = rf_quartic_numbers(c, numbers);
 			if (real == 0)
 				real = 15;	/* all four, the caller sees that they are not real */
+			item.quartic = true;
 			for (item.k = 0; real > 0 && item.k < 4; item.k++) {
+				item.number = numbers[item.k];
 				if ((real >> item.k) & 1)
 					rf_add_item(items, &n_items, max_factors, &item);
 			}
 			if (real > 0)
 				continue;
-			item.quartic = NULL;
+			item.quartic = false;
 		}
 		if (degree != 3) {
 			if (n_out == 1 && degree == d)
@@ -4278,8 +4339,8 @@ polynomial_factors (token_type *p, int n, long v, int *ens, char *inexact, int m
 			put_operator(lhs[en], &n_lhs[en], MINUS, 1);
 			if (items[i].cubic)
 				rf_put_cubic_root(lhs[en], &n_lhs[en], items[i].cubic, items[i].k, 2);
-			else
-				rf_put_quartic_root(lhs[en], &n_lhs[en], items[i].quartic, items[i].k, 2);
+			else if (!rf_try_quartic_root(lhs[en], &n_lhs[en], items[i].f, kv, items[i].k, 2))
+				put_constant(lhs[en], &n_lhs[en], items[i].number, 1);
 		} else {
 			rf_put_poly(lhs[en], &n_lhs[en], items[i].f, 1);
 		}
