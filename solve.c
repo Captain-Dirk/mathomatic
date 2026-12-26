@@ -4763,7 +4763,8 @@ find_roots (int en, long v, root_type *roots)
 	other = best;
 	other.raw = false;
 	other.tried = other.covered = 0;
-	if (try_task(simplify_roots, &other, 10 * (work_done - start) + 10000)
+/* Large fractions take that long to simplify, however little it was to solve for the variable: */
+	if (try_task(simplify_roots, &other, 10 * (work_done - start) + 500000)
 	    && other.n_roots >= best.n_roots && better_attempt(&other, &best))
 		best = other;
 	keep_roots(&best);
