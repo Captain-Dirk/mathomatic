@@ -24,6 +24,8 @@ struct matho_expression {
 	int			n_shown;
 	char			*text;
 	char			*code;		/* result of the last call of matho_code() */
+	struct step		*steps;		/* how to calculate it, see compile() */
+	int			n_steps;	/* 0 if value_of() has to do it */
 };
 
 struct matho_relation {
@@ -33,6 +35,8 @@ struct matho_relation {
 	int			n_left, n_right;
 	matho_expression	*newest;	/* list of all expressions made from this */
 };
+
+static void	compile_expression(matho_expression *e);
 
 static int		engine_ready;		/* true if the memory of the engine is allocated */
 static volatile int	abort_requested;
@@ -215,6 +219,7 @@ new_expression (matho_relation *relation, const token_type *tokens, int n)
 	e->text = (char *) allocate(len + 1);
 	list_string(lhs[en], n_lhs[en], e->text, false);
 	n_lhs[en] = 0;
+	compile_expression(e);
 	return e;
 }
 
@@ -365,6 +370,7 @@ matho_relation_free (matho_relation *relation)
 		free(e->shown);
 		free(e->text);
 		free(e->code);
+		free(e->steps);
 		free(e);
 	}
 	for (i = 0; i < relation->n_names; i++)
@@ -619,33 +625,81 @@ matho_code (const matho_expression *expression, matho_language language, const c
 	return run(code_task, &a, error) ? expression->code : NULL;
 }
 
-/*
- * Calculate a power in the same way as the code from list_code() does.
- */
-static double
-power_of (double base, double exponent)
-{
-	double	numerator, denominator, d;
+/* How a power with a constant exponent is calculated, in the same way as the code from list_code() does it: */
+enum {
+	POWER_ANY,		/* pow() */
+	POWER_SQUARE,
+	POWER_CUBE,
+	POWER_FOURTH,
+	POWER_ROOT,		/* sqrt() */
+	POWER_INTEGER,		/* 2.0000000000000004 is 2 */
+	POWER_CUBE_ROOT,	/* cbrt(), then to the power of the numerator */
+	POWER_ODD_ROOT		/* of a negative number, it is the negative root */
+};
 
+/*
+ * Return which of these it is for an exponent, and the numerator of the exponent where that is used.
+ */
+static int
+power_kind (double exponent, double *numeratorp)
+{
+	double	denominator;
+
+	*numeratorp = exponent;
 	if (exponent == 2.0)
-		return base * base;
+		return POWER_SQUARE;
 	if (exponent == 3.0)
-		return base * base * base;
+		return POWER_CUBE;
 	if (exponent == 4.0)
-		return base * base * base * base;
+		return POWER_FOURTH;
 	if (exponent == 0.5)
-		return sqrt(base);
-	if (fmod(exponent, 1.0) != 0.0 && f_to_fraction(exponent, &numerator, &denominator)) {
+		return POWER_ROOT;
+	if (fmod(exponent, 1.0) != 0.0 && f_to_fraction(exponent, numeratorp, &denominator)) {
 		if (denominator == 1.0)
-			return pow(base, numerator);	/* 2.0000000000000004 is 2 */
-		if (denominator == 3.0 && numerator > 0.0) {
-			d = cbrt(base);
-			return (numerator == 1.0) ? d : pow(d, numerator);
-		}
-		if (base < 0.0 && fmod(denominator, 2.0) == 1.0 && fmod(numerator, 2.0) != 0.0)
+			return POWER_INTEGER;
+		if (denominator == 3.0 && *numeratorp > 0.0)
+			return POWER_CUBE_ROOT;
+		if (fmod(denominator, 2.0) == 1.0 && fmod(*numeratorp, 2.0) != 0.0)
+			return POWER_ODD_ROOT;
+	}
+	return POWER_ANY;
+}
+
+static double
+power_of (int kind, double base, double exponent, double numerator)
+{
+	switch (kind) {
+	case POWER_SQUARE:
+		return base * base;
+	case POWER_CUBE:
+		return base * base * base;
+	case POWER_FOURTH:
+		return base * base * base * base;
+	case POWER_ROOT:
+		return sqrt(base);
+	case POWER_INTEGER:
+		return pow(base, numerator);
+	case POWER_CUBE_ROOT:
+		base = cbrt(base);
+		return (numerator == 1.0) ? base : pow(base, numerator);
+	case POWER_ODD_ROOT:
+		if (base < 0.0)
 			return -pow(-base, exponent);
+		break;
 	}
 	return pow(base, exponent);
+}
+
+static int
+constants_only (const token_type *p1, int n)
+{
+	int	i;
+
+	for (i = 0; i < n; i += 2) {
+		if (p1[i].kind != CONSTANT)
+			return false;
+	}
+	return true;
 }
 
 /*
@@ -655,7 +709,7 @@ static double
 value_of (token_type *p1, int n, const double *values)
 {
 	int	i, start, op, level;
-	double	d, d2;
+	double	d, d2, numerator;
 
 	if (n == 1) {
 		if (p1->kind == CONSTANT)
@@ -702,9 +756,12 @@ value_of (token_type *p1, int n, const double *values)
 				d = exp(d2);
 				break;
 			}
-			while (start < i && p1[start].kind == CONSTANT)
-				start += 2;
-			d = (start > i) ? power_of(d, d2) : pow(d, d2);		/* odd roots are for constants only */
+			if (constants_only(&p1[start], i - start)) {	/* odd roots are for constants only */
+				op = power_kind(d2, &numerator);
+				d = power_of(op, d, d2, numerator);
+			} else {
+				d = pow(d, d2);
+			}
 			break;
 		case FACTORIAL:
 			d = tgamma(d + 1.0);
@@ -717,10 +774,196 @@ value_of (token_type *p1, int n, const double *values)
 	return d;
 }
 
+/*
+ * The same is done several times faster by a list of steps, which an expression is compiled to when it is made.
+ * A step changes the value at hand with an operand, or sets that value aside and takes a new one.
+ */
+enum {
+	STEP_LOAD = 100,	/* set the value at hand aside, the operand is the new one */
+	STEP_EXP,		/* e to the power of the value */
+	STEP_POWER		/* to the power of the constant, POWER_ANY and so on is added to this */
+};
+
+enum {
+	OPERAND_NONE,		/* a function of the value alone */
+	OPERAND_ASIDE,		/* the value at hand is the operand, for the value set aside last */
+	OPERAND_CONSTANT,
+	OPERAND_VARIABLE
+};
+
+typedef struct step {
+	short	op;		/* an operator, or one of the above */
+	short	operand;
+	int	variable;
+	double	constant;
+	double	numerator;	/* of the exponent, see power_kind() */
+} step_type;
+
+#define	MAX_ASIDE	40	/* maximum number of values set aside at a time */
+
+static void
+add_step (matho_expression *e, int op, int operand, const token_type *p1)
+{
+	step_type	*step = &e->steps[e->n_steps++];
+	double		d;
+
+	step->op = op;
+	step->operand = operand;
+	if (p1 == NULL)
+		return;
+	if (p1->kind == VARIABLE && p1->token.variable >= VAR_OFFSET) {
+		step->operand = OPERAND_VARIABLE;
+		step->variable = p1->token.variable - VAR_OFFSET;
+	} else if (p1->kind == CONSTANT) {
+		step->constant = p1->token.constant;
+	} else {
+		step->constant = (p1->kind == VARIABLE && var_is_const(p1->token.variable, &d)) ? d : NAN;
+	}
+}
+
+/*
+ * Add the steps that calculate an expression exactly as value_of() does.
+ * They set one value aside, then the value at hand is that of the expression.
+ * "aside" is the number of values set aside before.
+ *
+ * Return false if that gets too many.
+ */
+static int
+compile (matho_expression *e, token_type *p1, int n, int aside)
+{
+	int		i, start, op, level;
+	step_type	*step;
+
+	if (aside >= MAX_ASIDE)
+		return false;
+	if (n == 1) {
+		add_step(e, STEP_LOAD, OPERAND_CONSTANT, p1);
+		return true;
+	}
+	level = min_level(p1, n);
+	for (i = 1; i < n && p1[i].level > level; i += 2)
+		;
+	if (i == 1 && p1[1].token.operatr == POWER && p1[0].kind == VARIABLE && p1[0].token.variable == V_E) {
+		for (i = 3; i < n && p1[i].level > level; i += 2)
+			;
+		if (!compile(e, &p1[2], i - 2, aside))
+			return false;
+		add_step(e, STEP_EXP, OPERAND_NONE, NULL);
+	} else if (!compile(e, p1, i, aside)) {
+		return false;
+	}
+	while (i < n) {
+		op = p1[i].token.operatr;
+		start = i + 1;
+		for (i += 2; i < n && p1[i].level > level; i += 2)
+			;
+		if (op >= FACTORIAL) {
+			add_step(e, op, OPERAND_NONE, NULL);
+		} else if (op == POWER && constants_only(&p1[start], i - start)) {
+			add_step(e, STEP_POWER, OPERAND_CONSTANT, NULL);
+			step = &e->steps[e->n_steps-1];
+			step->constant = value_of(&p1[start], i - start, NULL);
+			step->op += power_kind(step->constant, &step->numerator);
+		} else if (i - start == 1) {
+			add_step(e, op, OPERAND_CONSTANT, &p1[start]);
+		} else {
+			if (!compile(e, &p1[start], i - start, aside + 1))
+				return false;
+			add_step(e, op, OPERAND_ASIDE, NULL);
+		}
+	}
+	return true;
+}
+
+/*
+ * Compile what the user gets of an expression. There are no more steps than tokens.
+ */
+static void
+compile_expression (matho_expression *e)
+{
+	e->steps = (step_type *) allocate(e->n_shown * sizeof(step_type));
+	if (!compile(e, e->shown, e->n_shown, 0))
+		e->n_steps = 0;
+}
+
+static double
+run_steps (const step_type *step, int n, const double *values)
+{
+	double	aside[MAX_ASIDE+1], d = 0.0, d2;
+	int	n_aside = 0;
+
+	for (; n > 0; n--, step++) {
+		switch (step->operand) {
+		case OPERAND_CONSTANT:
+			d2 = step->constant;
+			break;
+		case OPERAND_VARIABLE:
+			d2 = values[step->variable];
+			break;
+		case OPERAND_ASIDE:
+			d2 = d;
+			d = aside[--n_aside];
+			break;
+		default:
+			d2 = 0.0;
+			break;
+		}
+		switch (step->op) {
+		case STEP_LOAD:
+			aside[n_aside++] = d;
+			d = d2;
+			break;
+		case PLUS:
+			d += d2;
+			break;
+		case MINUS:
+			d -= d2;
+			break;
+		case TIMES:
+			d *= d2;
+			break;
+		case DIVIDE:
+			d /= d2;
+			break;
+		case IDIVIDE:
+			d = trunc(d / d2);
+			break;
+		case MODULUS:
+			d = fmod(d, d2);
+			if (d < 0.0)
+				d += fabs(d2);
+			break;
+		case POWER:
+			d = pow(d, d2);
+			break;
+		case STEP_EXP:
+			d = exp(d);
+			break;
+		case FACTORIAL:
+			d = tgamma(d + 1.0);
+			break;
+		case LOGARITHM:
+			d = log(d);
+			break;
+		default:
+			if (step->op >= STEP_POWER)
+				d = power_of(step->op - STEP_POWER, d, d2, step->numerator);
+			else
+				d = function_value(step->op, d);
+			break;
+		}
+	}
+	return d;
+}
+
 EXPORT double
 matho_value (const matho_expression *expression, const double *values)
 {
-	return expression ? value_of(expression->shown, expression->n_shown, values) : NAN;
+	if (expression == NULL)
+		return NAN;
+	if (expression->n_steps)
+		return run_steps(expression->steps, expression->n_steps, values);
+	return value_of(expression->shown, expression->n_shown, values);
 }
 
 /* ---------------- the engine ---------------- */
