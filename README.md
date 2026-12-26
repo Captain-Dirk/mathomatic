@@ -316,6 +316,9 @@ localization, ...).
 
 - [`CHANGELOG.md`](CHANGELOG.md) — what changed in each version of this fork;
   [`changes.txt`](changes.txt) has every change
+- [`TESTING.md`](TESTING.md) — what is tested and how, the comparison with
+  version 17 and SymPy, what does not work yet, and where to start when
+  adding a function or a way of solving
 - [`doc/manual.html`](doc/manual.html) — user manual
 - [`doc/am.html`](doc/am.html) — complete command reference
 - [`doc/quickrefcard.html`](doc/quickrefcard.html) — printable quick reference
@@ -323,6 +326,8 @@ localization, ...).
 - `examples/`, `tests/` — annotated example scripts, doubling as the test suite
 - `tests/codegen_test.sh`, `tests/lib_test.sh` — tests of the generated code and of
   the library; the latter keeps a score of how many relations are solved correctly
+- `tests/compare/` — the relations and expressions of the comparison, and the
+  program that runs them
 - `help` / `help examples` — built into the program itself
 
 ## Who wrote what

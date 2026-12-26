@@ -76,6 +76,14 @@ Simplifying:
 - The library simplifies large fractions that it gave up on before, as the
   last simplification of a root may take longer.
 
+Tests:
+
+- [TESTING.md](TESTING.md) says what is tested and how, and has the numbers
+  of this version next to those of version 17 and of SymPy; `tests/compare/`
+  has the relations, the expressions and the program for that. The library
+  test checks the values of the new functions, random quartics and linear
+  systems, and the functions for generated code compiled with `-ffast-math`.
+
 License:
 
 - What this fork has added and changed since version 17.0 is under the
