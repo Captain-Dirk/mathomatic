@@ -10,7 +10,7 @@ Mathomatic next.
 |---|---|---|---|
 | `make check` | the interactive program: runs `tests/all.in` and compares with `tests/all.out` | a C compiler | a second |
 | `tests/lib_test.sh` | the library: everything in the next section | a C compiler; a C++ compiler for one check | half a minute |
-| `tests/codegen_test.sh PROGRAM` | the `code` command of the program: the C it writes compiles and gives what the program calculates | a C compiler | seconds |
+| `tests/codegen_test.sh PROGRAM` | the `code` command of the program: the text it writes for C, Java and integers, and its modulus code, compiled, against reference implementations | a C compiler | seconds |
 | `tests/compare/run.sh` | nothing by itself: it counts what is solved and simplified, see [Comparison](#comparison-with-version-17-and-sympy) | Python 3 with numpy and mpmath | 20 seconds |
 | `tests/compare/run.sh --sympy --old PROGRAM` | the same next to SymPy and to the program of version 17 | also SymPy | minutes |
 
@@ -22,7 +22,7 @@ To look for wrong use of memory, compile everything but `main.c` with
 `-DLIBRARY=1 -DSECURE=1 -DHELP=0 -fsanitize=address,undefined`, link
 `tests/lib_test.c` with it and run that. At 18.3.0 this reports nothing, with
 the leak check on. On the way there it found a test that wrote beyond an
-array, and a review with it found a leak in `matho_substitute()`.
+array.
 
 ## What the library tests do
 
@@ -65,9 +65,8 @@ array, and a review with it found a leak in `matho_substitute()`.
 ## How the library itself checks a root
 
 A root is not returned because a derivation led to it. `check_roots()` in
-`solve.c` calculates every candidate at up to a few hundred points, with
-positive and negative values of the other variables, of very different
-sizes, and puts it into the relation. All of this is done with a bound of
+`solve.c` calculates every candidate at a hundred points or more, chosen so
+that the relation has a root there, and puts it into the relation. All of this is done with a bound of
 the rounding error (`eval_operator()`), so that "does not hold" and "cannot
 tell, the numbers are too large" are different outcomes. A root that holds
 nowhere is dropped; one that fails at some points is *conditional*; the first
@@ -161,13 +160,12 @@ it can be repeated.
 
 | What | Result | How |
 |---|---|---|
-| `matho_value()` against the evaluation it replaced | the same bits at 46,000 points of 1,900 expressions; 3.4 to 4 times as fast (38 instead of 150 ns for these) | both functions of `lib/lib.c` called for the residual, all roots and their derivatives of `relations.txt` |
-| `lambertw`, `lambertwm1`, `digamma`, `norminv` | relative error below 4e-15, 1e-15, 1e-12 (next to a zero of digamma) and 7e-16 | 12,000 random arguments against mpmath with 60 digits |
+| `matho_value()` against the evaluation it replaced | the same bits at 46,056 points of 1,919 expressions; 4 times as fast, 38 instead of 153 ns a call | both functions of `lib/lib.c` called for the residual, all roots and their derivatives of `relations.txt` |
+| `lambertw`, `lambertwm1`, `norminv`, `digamma` | relative error at most 4.4e-15, 7e-16, 6.3e-16 (for probabilities down to 1e-300) and 1.3e-12 (next to a zero of digamma, where that is 5e-13 of the size of its terms) | 16,500 random arguments against mpmath with 40 digits |
 | The quartic formula | 1,500 random quartics, and quintics with a rational root: no wrong root, none missing, none given up | against `numpy.roots` |
-| `matho_root()` | of 136 relations without a formula, from a start 30 % off the root: a root in 87.5 % of 4,500 starts, in 78 % the one it came from; 1.4 microseconds a call | points made from `relations.txt` |
-| `matho_implicit()` | equal to the quotient of numerical derivatives of the residual at 8,056 of 8,076 points; the other 20 are next to a pole of a tangent | the same points |
-| The generated Newton code with `-Ofast` | 50 to 400 ns for a root, a third of what it took before the loop left when a step changes nothing | found in review, see the change log of `am.c` |
-| Coefficients of 128 bits in `poly.c` | no gain: the four overflows in all test input overflow 126 bits as well, and larger terms fill the memory of a call earlier. Not kept | all inputs above with a counter at each place that gives up |
+| `matho_root()` | for the 136 relations without a formula, from a start 30 % off a root: a root in 87.5 % of 4,546 starts, in 78.1 % the one it came from; 1.4 microseconds a call | points made from `relations.txt` |
+| `matho_implicit()` | equal to the quotient of numerical derivatives of the residual at 8,056 of 8,076 points; the other 20 are at steep points of an exponential of a tangent | the same points |
+| Coefficients of 128 bits in `poly.c` | no gain: what overflows 64 bits overflowed these too, or filled the memory of a call earlier, and two relations got worse. Not kept | all inputs above, with a count at each place that gives up |
 
 ## What does not work
 
@@ -179,8 +177,9 @@ Known, and not hidden by the tests. A good place to start.
   variables in its coefficients lose digits where two roots are close to
   each other or a root is much smaller than the coefficients; they are
   marked as inexact, and `matho_root()` from such a root gets the digits
-  back. A formula that avoids the cancellation, with `sinh` and `asinh` for
-  one real root, would need hyperbolic functions that stay what they are.
+  back. The formula with `sinh` and `asinh` for the case of one real root
+  has no such cancellation, but needs hyperbolic functions that stay what
+  they are.
 - **Simplifying.** Hyperbolic functions are converted to powers of e when
   read, and nothing makes `tanh(x)` of `1 - 2/(e^(2*x) + 1)` again: 6 of 12
   in the table above. Trigonometric identities stop at the basic ones: no
@@ -192,15 +191,15 @@ Known, and not hidden by the tests. A good place to start.
 - **Exact arithmetic** is in 64 bits. Where the greatest common divisor of
   polynomials in several variables overflows, a method that calculates
   modulo primes would help, more bits do not.
-- **`matho_value()`** has two switches for each step; one, with a code for
-  each pair of operation and kind of operand, measured 20 to 30 % faster for
-  formulas that are mostly arithmetic. An expression that occurs several
-  times in a formula is calculated each time.
+- **`matho_value()`** has two switches for each step; a review estimated
+  that one, with a code for each pair of operation and kind of operand,
+  saves 20 to 30 % for formulas that are mostly arithmetic. An expression
+  that occurs several times in a formula is calculated each time.
 - **`matho_solve_system()`** is a sequence of separate calls of the solver,
-  so the limit of effort applies to each of them, and a dense system of n
-  relations costs about n^3/3 of them.
+  so the limit of effort applies to each of them and not to the whole.
 - **The interactive program** has no way to tell that a variable is
-  positive, and gives only the upper branch of the Lambert W function.
+  positive, and gives only the upper branch of the Lambert W function, with
+  a warning that there may be another solution.
 
 ## Where things are
 
