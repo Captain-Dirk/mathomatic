@@ -729,7 +729,8 @@ CHANGES MADE TO MATHOMATIC 18.2.0 TO BRING IT UP TO THE NEXT VERSION:
            compiled to, which is three times as fast.
 
            The roots of a cubic with variables in its coefficients are
-           conditional, as they lose digits for some values.
+           conditional, as they lose digits for some values. matho_inexact()
+           tells which roots these are.
 
            The last simplification of a root may take half a million steps,
            so that large fractions are simplified.

@@ -122,6 +122,12 @@ EXPORT const matho_expression *matho_next(const matho_expression *root);		/* NUL
 EXPORT int matho_conditional(const matho_expression *root);
 
 /*
+ * True for a root that is right but loses digits for some values, like those of a cubic with variables in its
+ * coefficients. Such a root is conditional too. To get all digits, take it as the start of matho_root().
+ */
+EXPORT int matho_inexact(const matho_expression *root);
+
+/*
  * Solve n relations with the same list of variables for n of these, which works where one relation after the
  * other can be solved for a variable that is then replaced in the remaining ones. There may be up to 16.
  * roots[i] gets the root for variables[i], with none of the variables that were solved for in it.

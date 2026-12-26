@@ -714,6 +714,16 @@ main(void)
 		    && fabs(matho_value(e, three_roots) + 1.8793852415718169) <= 1e-12);
 		matho_relation_free(r);
 	}
+	{
+		matho_error		error;
+		matho_relation		*r = matho_relation_new("(X-2)*(X^3+X-Y)=0", NULL, &error);
+		const matho_expression	*e = matho_solve(r, 0, &error);
+
+		snprintf(result, sizeof(result), "%d %d, %d %d", matho_inexact(e), matho_conditional(e),
+		    matho_inexact(matho_next(e)), matho_conditional(matho_next(e)));
+		check("only the root of the cubic is inexact", strcmp(result, "1 1, 0 0") == 0 && !matho_inexact(NULL));
+		matho_relation_free(r);
+	}
 	expect("(X-2)*(X^3+X-Y)=0", "X", "(((Y/2) + (((Y^2/4) + (1/27))^(1/2)))^(1/3)) + (((Y/2) - (((Y^2/4) + (1/27))^(1/2)))^(1/3)) ?; 2");
 	expect("X^4+2*A*X^3+(A^2+2*B)*X^2+2*A*B*X+B^2=0", "X", "(((A^2 - (4*B))^(1/2)) - A)/2; -1*(((A^2 - (4*B))^(1/2)) + A)/2");	/* a square */
 	expect("Y=X^3+A*X^2", "X", "(((Y/2) - (A^3/27) + ((((729*Y^2) - (108*Y*A^3))^(1/2))/54))^(1/3)) + (((Y/2) - (A^3/27) - ((((729*Y^2) - (108*Y*A^3))^(1/2))/54))^(1/3)) - (A/3) ?; "

@@ -235,7 +235,7 @@ the effort of each call is limited. The complete interface is described in
 | `matho_relation_new(text, variables, &error)` | read a relation, optionally with a list of the variables that may be used |
 | `matho_variable_count()`, `matho_variable_name()`, `matho_variable_used()` | its variables, known by their number |
 | `matho_solve(relation, variable, &error)`, `matho_next(root)` | the real roots, each checked numerically |
-| `matho_conditional(root)` | whether a root is valid only for some values of the other variables |
+| `matho_conditional(root)`, `matho_inexact(root)` | whether a root is valid only for some values of the other variables; whether it loses digits for some |
 | `matho_positive(relation, variable, 1)` | tell that a variable is positive, which makes roots simpler and fewer |
 | `matho_solve_system()`, `matho_substitute()` | several relations for as many variables; one step of that |
 | `matho_residual()`, `matho_derivative()`, `matho_root()` | the root by Newton's method, if there is no formula |

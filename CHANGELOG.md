@@ -32,8 +32,8 @@ Solving:
   yield. Where it depends on the values which formula applies, the library
   returns the roots of both; those of the other one are not real then. The
   roots of such a cubic are conditional: they lose digits where one is close
-  to another, or much smaller than the coefficients. Improve them with
-  `matho_root()` where that matters.
+  to another, or much smaller than the coefficients. `matho_inexact()` tells
+  which roots these are; improve them with `matho_root()` where that matters.
 - Quartics with numbers as coefficients are solved, like `x^4+x-1 = 0`.
 - There is the Lambert W function: `lambertw(x)` is the w from -1 on with
   `w*e^w = x`, and `lambertwm1(x)` the one up to -1. With these,

@@ -15,6 +15,7 @@ mathomatic \- solve relations between real variables
 .BI "const matho_expression *matho_solve(matho_relation *" relation ", int " variable ", matho_error *" error );
 .BI "const matho_expression *matho_next(const matho_expression *" root );
 .BI "int matho_conditional(const matho_expression *" root );
+.BI "int matho_inexact(const matho_expression *" root );
 .BI "const matho_expression *matho_residual(matho_relation *" relation ", matho_error *" error );
 .BI "const matho_expression *matho_derivative(const matho_expression *" expression ", int " variable ", matho_error *" error );
 .BI "const matho_expression *matho_implicit(matho_relation *" relation ", int " variable ", int " by ", matho_error *" error );
@@ -93,6 +94,9 @@ What is in a logarithm of the relation is known to be positive without this.
 .PP
 The roots of a cubic with variables in its coefficients are always conditional:
 for some values they are not real, or lose digits.
+.B matho_inexact()
+returns true for such a root, which is right but not always accurate. To get all digits, take it as the start of
+.BR matho_root() .
 .PP
 .B matho_residual()
 returns the left minus the right side of the relation, and

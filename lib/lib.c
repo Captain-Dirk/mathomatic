@@ -19,6 +19,7 @@ struct matho_expression {
 	matho_expression	*next;		/* next root */
 	matho_expression	*older;		/* next in the list of all expressions of the relation */
 	int			conditional;
+	int			inexact;
 	token_type		*tokens;	/* as the engine left it, for further calculations */
 	int			n_tokens;
 	token_type		*shown;		/* the same with fractions, this is what the user gets in any form */
@@ -491,6 +492,7 @@ solve_task (void *argument)
 	for (i = 0; i < n; i++) {
 		e = new_expression(a->relation, rhs[roots[i].en], n_rhs[roots[i].en]);
 		e->conditional = roots[i].conditional;
+		e->inexact = roots[i].inexact;
 		if (last)
 			last->next = e;
 		else
@@ -520,6 +522,12 @@ EXPORT int
 matho_conditional (const matho_expression *root)
 {
 	return root ? root->conditional : false;
+}
+
+EXPORT int
+matho_inexact (const matho_expression *root)
+{
+	return root ? root->inexact : false;
 }
 
 /*
@@ -829,13 +837,14 @@ solve_system (matho_relation *const *relations, system_type *s, const int *varia
 	const matho_expression	*found[MAX_SYSTEM];	/* the root for each variable, with the ones solved later in it */
 	replace_arguments	a;
 	int			order[MAX_SYSTEM];
-	int			i, j, k, step, conditional = false;
+	int			i, j, k, step, conditional = false, inexact = false;
 
 	for (step = 0; step < n; step++) {
 		found[step] = best_root(s, variables, n, &i, &j, error);
 		if (found[step] == NULL)
 			return false;
 		conditional |= (found[step]->next != NULL || found[step]->conditional);
+		inexact |= found[step]->inexact;
 		order[step] = j;
 		s->used[i] = s->solved[j] = true;
 		for (k = 0; k < n; k++) {
@@ -858,6 +867,7 @@ solve_system (matho_relation *const *relations, system_type *s, const int *varia
 		if (!run(replace_task, &a, error))
 			return false;
 		a.result->conditional = conditional;
+		a.result->inexact = inexact;
 		roots[order[step]] = a.result;
 		a.variables[a.n] = variables[order[step]];
 		a.replacements[a.n++] = a.result;
