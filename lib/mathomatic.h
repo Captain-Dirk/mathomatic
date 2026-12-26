@@ -17,6 +17,9 @@
  * It has one symbolic math engine per process: functions with a matho_error argument,
  * matho_limit() and matho_cleanup() use it, so only one thread at a time may call one of these.
  * All others may be called at any time.
+ *
+ * This file is under the Zero-Clause BSD license, see COPYING.0BSD. The library is under the
+ * GNU Lesser General Public License, as its symbolic math engine is the work of George Gesslein II.
  */
 
 #ifndef MATHOMATIC_LIB_H

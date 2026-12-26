@@ -1,8 +1,9 @@
 /*
  * Interface of the Mathomatic symbolic math library, see mathomatic.h.
  *
- * Copyright (C) 1987-2012 George Gesslein II.
- * License: see license.h.
+ * This file was written for version 18 and is under the Zero-Clause BSD license, see COPYING.0BSD.
+ * The symbolic math engine that it calls is the work of George Gesslein II, Copyright (C) 1987-2012,
+ * under the GNU Lesser General Public License, see license.h: so is a library made of both.
  *
  * Every call that needs the symbolic math engine starts it from scratch and
  * leaves nothing behind there. What is kept is stored with the relation.

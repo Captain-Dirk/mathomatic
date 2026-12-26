@@ -1,0 +1,34 @@
+What this fork has added to Mathomatic and changed in it since version 17.0,
+which is everything after the tag mathomatic-16.0.5 by the owner of this
+fork, is under the Zero-Clause BSD license below: the changes made by hand
+in 2023, and the versions 17 and 18 of 2026, of which the versions 18 were
+written with Claude Fable 5.2 of Anthropic.
+
+Mathomatic up to version 16.0.5 is the work of George Gesslein II. It is
+under the GNU Lesser General Public License, version 2.1 or later, see the
+file COPYING. This has not changed and cannot.
+
+Most source files have both in them. Such a file as a whole, and the program
+and the library that are built from the files, can be used under the terms
+of the LGPL only. The parts of this fork can be taken from there and used
+by themselves under the license below. Entirely its own are lib/lib.c,
+lib/mathomatic.h, lib/mathomatic.3, tests/lib_test.c, tests/score_test.c,
+tests/lib_test.sh, tests/codegen_test.sh, README.md and CHANGELOG.md; in the
+other files it is what the history of the repository shows as added.
+
+
+Zero-Clause BSD
+===============
+
+Copyright (C) 2023-2026 Dirk Zoller
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
+REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY
+AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
+INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM
+LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR
+OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
+PERFORMANCE OF THIS SOFTWARE.

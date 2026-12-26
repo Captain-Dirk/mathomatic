@@ -27,3 +27,12 @@ even learned C from his book.
 
 				Sincerely,
 				George Gesslein II
+
+
+Versions 17 and 18 are a fork, https://github.com/Captain-Dirk/mathomatic:
+  2023 Version 17, changes made by hand: ANSI C prototypes, C++, MSVC and
+       MinGW, the shared library.
+  2026 Version 18, written with Claude Fable 5.2 of Anthropic: the new
+       library interface, more functions, many more equations solved, exact
+       arithmetic with polynomials, the tests of the library.
+These parts are under the Zero-Clause BSD license, see the file COPYING.0BSD.

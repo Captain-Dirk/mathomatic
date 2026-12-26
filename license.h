@@ -42,6 +42,11 @@ char const license_string[] =
 "    Lansing, New York  14882-0224\n"
 "    USA\n\n"
 
+"The changes and additions since version 17.0 are under the Zero-Clause BSD\n"
+"license, which is in the file \"COPYING.0BSD\": those made by hand in 2023, and\n"
+"those of 2026, of which version 18 was written with Claude Fable 5.2 of Anthropic.\n"
+"As they are changes of the above, the program as a whole is under the LGPL.\n\n"
+
 "Most others who have kindly contributed working code or good ideas to\n"
 "Mathomatic are listed in the files \"AUTHORS\" and \"changes.txt\".\n"
 "Great merit is given to people that report bugs, in the file \"changes.txt\".\n"
