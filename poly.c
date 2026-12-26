@@ -2239,6 +2239,7 @@ find_greatest_power (
 #define	RF_ATOMS	24		/* maximum number of atoms */
 #define	RF_ARENA	(4L << 20)	/* bytes of memory for one call */
 #define	RF_MAX		((rf_int) 1 << 62)	/* limit of the coefficients */
+#define	RF_EXACT	((rf_int) 1 << 53)	/* limit of those in a result, which are doubles */
 #define	RF_MAX_POWER	64		/* largest integer power that is calculated */
 #define	RF_MAX_DEGREE	255
 
@@ -3631,6 +3632,20 @@ rf_size (rf_poly a)
 }
 
 /*
+ * Fail if a coefficient is too large for a double to have it exactly.
+ */
+static void
+rf_check_exact (rf_poly a)
+{
+	int	i;
+
+	for (i = 0; i < a.n; i++) {
+		if (a.t[i].c >= RF_EXACT || a.t[i].c <= -RF_EXACT)
+			rf_fail();
+	}
+}
+
+/*
  * Append a polynomial as an expression.
  */
 static void
@@ -3639,6 +3654,7 @@ rf_put_poly (token_type *equation, int *np, rf_poly a, int level)
 	rf_int	c;
 	int	i, k;
 
+	rf_check_exact(a);
 	if (a.n == 0)
 		put_constant(equation, np, 0.0, level);
 	for (i = 0; i < a.n; i++) {
@@ -4224,6 +4240,8 @@ shorter_normal_form (token_type *equation, int *np)
 	r = rf_from_tokens(equation, old_n);
 	if (rf_size(r.num) + (rf_is_one(r.den) ? 0 : rf_size(r.den)) > old_n + 16)
 		return false;
+	rf_check_exact(r.num);		/* before the expression is overwritten */
+	rf_check_exact(r.den);
 	save = (token_type *) rf_alloc(old_n * sizeof(token_type));
 	blt(save, equation, old_n * sizeof(token_type));
 	if (rf_is_one(r.den)) {
