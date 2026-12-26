@@ -189,6 +189,9 @@ EXPORT const char *matho_code(const matho_expression *expression, matho_language
  */
 EXPORT const char *matho_function_code(const char *name);
 
+/* The names that matho_function_code() knows, one after the other for the numbers from 0 on, then NULL. */
+EXPORT const char *matho_function_name(int index);
+
 /*
  * Calculate the expression, "values" are those of all variables of the relation. The same as the code does in C.
  * The result is NaN if it is not real, and also for negative numbers to the power of 2/5 and the like,

@@ -203,6 +203,7 @@ typedef struct {		/* a real root found by find_roots() */
 	int	hits;		/* number of points with positive values only, where this is the wanted root, */
 	int	positive;	/* and where it is positive */
 	int	strict;		/* true if it is only a solution if it never fails, see solve_divisor() */
+	int	inexact;	/* true if it loses digits for some values, see polynomial_factors() */
 } root_type;
 
 #define	MAX_ROOTS	64	/* maximum number of roots returned by find_roots() */

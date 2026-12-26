@@ -1653,35 +1653,40 @@ simpa_side (
 }
 
 /*
- * Make k*ln(b) of the logarithm of a number that is a power, like 3*ln(2) of ln(8) and -2*ln(3) of ln(1/9).
+ * Split the logarithm of a number into those of its prime factors: ln(12) into 2*ln(2)+ln(3), and ln(1/9) into -2*ln(3).
  *
- * Return true if there was one.
+ * Return true if there was one that is no prime.
  */
 static int
 split_number_logarithms (token_type *equation, int *np)
 {
-	double	numerator, denominator, d, base;
-	int	i, k, n, modified = false;
+	double	parts[2];	/* the numerator and the denominator */
+	int	i, j, k, n, primes, modified = false;
 
 	for (i = 1; i < *np; i += 2) {
 		if (equation[i].token.operatr != LOGARITHM || equation[i-1].kind != CONSTANT
 		    || (i > 1 && equation[i-2].level >= equation[i].level)
-		    || !f_to_fraction(equation[i-1].token.constant, &numerator, &denominator)
-		    || numerator <= 0.0 || (numerator != 1.0 && denominator != 1.0))
+		    || !f_to_fraction(equation[i-1].token.constant, &parts[0], &parts[1])
+		    || parts[0] <= 0.0 || parts[0] > 1.0e9 || parts[1] > 1.0e9)
 			continue;
-		d = max(numerator, denominator);
-		for (k = 40; k >= 2; k--) {
-			base = my_round(pow(d, 1.0 / k));
-			if (base >= 2.0 && pow(base, (double) k) == d)
-				break;
+		n = primes = 0;
+		put_constant(scratch, &n, 0.0, 1);
+		for (k = 0; k < 2; k++) {
+			if (parts[k] == 1.0 || !factor_one(parts[k]))
+				continue;
+			for (j = 0; j < uno; j++) {
+				if (ucnt[j] <= 0)
+					continue;
+				primes += ucnt[j];
+				put_operator(scratch, &n, k ? MINUS : PLUS, 1);
+				put_constant(scratch, &n, (double) ucnt[j], 2);
+				put_operator(scratch, &n, TIMES, 2);
+				put_constant(scratch, &n, unique[j], 4);
+				put_operation(scratch, &n, LOGARITHM, 1.0, 3);
+			}
 		}
-		if (k < 2)
-			continue;
-		n = 0;
-		put_constant(scratch, &n, (denominator == 1.0) ? k : -k, 1);
-		put_operator(scratch, &n, TIMES, 1);
-		put_constant(scratch, &n, base, 3);
-		put_operation(scratch, &n, LOGARITHM, 1.0, 2);
+		if (primes < 2 && parts[1] == 1.0)
+			continue;		/* a prime, or 1 */
 		replace_part(equation, np, i - 1, i + 2, n);
 		modified = true;
 	}
@@ -1691,35 +1696,34 @@ split_number_logarithms (token_type *equation, int *np)
 /*
  * Split the logarithms of products, quotients and powers in an expression, if it gets shorter by that,
  * like ln(2*x)-ln(2), ln(x^3)-3*ln(x) and ln(8)/ln(2). What is in a logarithm is positive, see infer_positive().
+ *
+ * Global tes[] is wiped out.
  */
 static void
 shorter_logarithms (token_type *equation, int *np, int quick_flag, int frac_flag)
 {
-	token_type	*save;
-	char		*positive;
-	int		i, modified, old_n = *np;
+	int	i, mark, modified;
 
-	for (i = 1; i < old_n && equation[i].token.operatr != LOGARITHM; i += 2)
+	for (i = 1; i < *np && equation[i].token.operatr != LOGARITHM; i += 2)
 		;
-	if (i >= old_n)
+	if (i >= *np)
 		return;
-	save = (token_type *) malloc(old_n * sizeof(token_type) + sizeof(var_positive));
-	if (save == NULL)
-		return;
-	positive = (char *) &save[old_n];
-	blt(save, equation, old_n * sizeof(token_type));
-	memcpy(positive, var_positive, sizeof(var_positive));
-	infer_positive(equation, old_n);
+#if	!LIBRARY
+	forget_inferred(0);	/* nothing else marks variables in the program, and an error may have left some */
+#endif
+	mark = inferred_mark();
+	n_tes = *np;
+	blt(tes, equation, n_tes * sizeof(token_type));
+	infer_positive(equation, *np);
 	modified = split_logarithms(0L, equation, np);
 	modified |= split_number_logarithms(equation, np);
 	if (modified)
 		simpa_side(equation, np, quick_flag, frac_flag);
-	if (*np >= old_n) {
-		blt(equation, save, old_n * sizeof(token_type));
-		*np = old_n;
+	if (*np >= n_tes) {
+		blt(equation, tes, n_tes * sizeof(token_type));
+		*np = n_tes;
 	}
-	memcpy(var_positive, positive, sizeof(var_positive));	/* this is only known about the expression as it was */
-	free(save);
+	forget_inferred(mark);		/* this is only known about the expression as it was */
 }
 
 /*

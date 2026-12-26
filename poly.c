@@ -3792,7 +3792,6 @@ typedef struct {		/* a quartic in v, as t^4+p*t^2+q*t+r with v = t-shift */
 	rf_frac		p, q, r, shift;
 	rf_cubic	m;	/* the cubic m^3+p*m^2+(p^2/4-r)*m-q^2/8 that makes a square of it, its largest root is positive */
 	int		k;	/* which root that is, see below; not used if q is 0 */
-	char		real[4];	/* true for the roots of the quartic that are real */
 } rf_quartic;
 
 typedef struct {		/* a factor to solve, or a root of a cubic or quartic */
@@ -3822,6 +3821,15 @@ rf_frac_value (rf_frac f, double *dp)
 		return false;
 	*dp = (f.num.n ? (double) f.num.t[0].c : 0.0) / (double) f.den.t[0].c;
 	return true;
+}
+
+/*
+ * The coefficient of v^k of a polynomial, divided by "lead", which is that of the highest power.
+ */
+static rf_frac
+rf_monic (rf_poly f, int v, int k, rf_frac lead)
+{
+	return rf_frac_divide(rf_from_poly(rf_coefficient(f, v, k)), lead);
 }
 
 /*
@@ -3855,21 +3863,46 @@ rf_frac_sign (rf_frac f)
 }
 
 /*
+ * q^2/4+p^3/27 of a cubic, the sign of which tells how many real roots it has.
+ */
+static rf_frac
+rf_discriminant (rf_cubic *cp)
+{
+	return rf_frac_add(rf_frac_scale(rf_frac_power(cp->q, 2), 1, 4), rf_frac_scale(rf_frac_power(cp->p, 3), 1, 27), 1);
+}
+
+/*
+ * Return the sign of that if it is known, see rf_sign(), otherwise 2. The common factors of this fraction
+ * do not matter. Finding them fails with several variables, and so can this, which only means that it is not known.
+ */
+static int
+rf_discriminant_sign (rf_cubic *cp)
+{
+	jmp_buf		save_jmp;
+	volatile int	sign = 2;
+	int		no_gcd = rf_no_gcd;
+
+	blt(save_jmp, rf_jmp, sizeof(rf_jmp));
+	rf_no_gcd = true;
+	if (setjmp(rf_jmp) == 0)
+		sign = rf_frac_sign(rf_discriminant(cp));
+	rf_no_gcd = no_gcd;
+	blt(rf_jmp, save_jmp, sizeof(rf_jmp));
+	return sign;
+}
+
+/*
  * The depressed form of a cubic, and which formula gives its real roots.
  * The sign of q^2/4+p^3/27 decides: one real root if it is positive, which it always is if p is, three if it is negative.
  * If that depends on other variables, it is both: the roots of the formula that doesn't apply are not real,
  * and the caller finds out which are at the points where it checks the roots. If the other formula never applies there,
  * its roots are missing.
  */
-int	inexact_cubic;		/* set to true when the roots of a cubic are used that has variables in its coefficients */
-
 static void
 rf_depress (rf_frac b, rf_frac c, rf_frac d, rf_cubic *cp)	/* t^3 + b*t^2 + c*t + d */
 {
-	jmp_buf		save_jmp;
-	double		p, q;
-	volatile int	sign;
-	int		no_gcd;
+	double	p, q;
+	int	sign;
 
 	cp->shift = rf_frac_scale(b, 1, 3);
 	cp->p = rf_frac_add(c, rf_frac_scale(rf_frac_mul(b, b), 1, 3), -1);
@@ -3883,15 +3916,7 @@ rf_depress (rf_frac b, rf_frac c, rf_frac d, rf_cubic *cp)	/* t^3 + b*t^2 + c*t 
 	} else if (cp->numbers) {
 		cp->kinds = (q * q / 4.0 + p * p * p / 27.0 > 0.0) ? 1 : 2;
 	} else {
-/* The common factors of this fraction do not matter, and finding them fails with several variables: */
-		blt(save_jmp, rf_jmp, sizeof(rf_jmp));
-		no_gcd = rf_no_gcd;
-		rf_no_gcd = true;
-		sign = 2;
-		if (setjmp(rf_jmp) == 0)
-			sign = rf_frac_sign(rf_frac_add(rf_frac_scale(rf_frac_power(cp->q, 2), 1, 4), rf_frac_scale(rf_frac_power(cp->p, 3), 1, 27), 1));
-		rf_no_gcd = no_gcd;
-		blt(rf_jmp, save_jmp, sizeof(rf_jmp));
+		sign = rf_discriminant_sign(cp);
 		cp->kinds = (sign == 2) ? 3 : (sign == 1) ? 1 : 2;
 	}
 }
@@ -3922,7 +3947,7 @@ rf_put_cubic_root (token_type *equation, int *np, rf_cubic *cp, int k, int level
 	if (k < 0) {
 		s = rf_frac_scale(cp->q, -1, 2);
 		if (cp->numbers)
-			r = rf_frac_add(rf_frac_scale(rf_frac_power(cp->q, 2), 1, 4), rf_frac_scale(rf_frac_power(cp->p, 3), 1, 27), 1);
+			r = rf_discriminant(cp);
 		for (i = 0; i < 2; i++) {
 			if (i)
 				put_operator(equation, np, PLUS, level);
@@ -3947,15 +3972,13 @@ rf_put_cubic_root (token_type *equation, int *np, rf_cubic *cp, int k, int level
 	} else if (k < 3) {
 		put_constant(equation, np, 2.0, level + 1);
 		put_operator(equation, np, TIMES, level + 1);
+		rf_put_frac(equation, np, rf_frac_scale(cp->p, -1, 3), level + 3);
+		put_operation(equation, np, POWER, 0.5, level + 2);
+		put_operator(equation, np, TIMES, level + 1);
 		if (!cp->numbers) {
-/* If p is not a number, simplifying takes the sign out of (-p)^(1/2) in some cases, and nothing is real then. */
-/* So this is with (p^2)^(1/2) instead, which is the same where these are roots, as p is negative there: */
-/* 2*((p^2)^(1/2)/3)^(1/2)*cos(acos(-3*3^(1/2)/2*q/(p^2)^(3/4))/3 - 2*pi*k/3). */
-			rf_put_frac(equation, np, rf_frac_mul(cp->p, cp->p), level + 5);
-			put_operation(equation, np, POWER, 0.5, level + 4);
-			put_operation(equation, np, DIVIDE, 3.0, level + 3);
-			put_operation(equation, np, POWER, 0.5, level + 2);
-			put_operator(equation, np, TIMES, level + 1);
+/* If p is not a number, simplifying takes the sign out of a (-p)^(1/2) that something is divided by, and nothing */
+/* is real then. So this is -3*3^(1/2)/2*q/(p^2)^(3/4), which is the same for a negative p. For a positive one, */
+/* where these are no roots, the root in front is not real. */
 			put_constant(equation, np, -1.5, level + 6);
 			put_operator(equation, np, TIMES, level + 6);
 			put_constant(equation, np, 3.0, level + 7);
@@ -3966,9 +3989,6 @@ rf_put_cubic_root (token_type *equation, int *np, rf_cubic *cp, int k, int level
 			rf_put_frac(equation, np, rf_frac_mul(cp->p, cp->p), level + 8);
 			put_operation(equation, np, POWER, 0.75, level + 7);
 		} else {
-			rf_put_frac(equation, np, rf_frac_scale(cp->p, -1, 3), level + 3);
-			put_operation(equation, np, POWER, 0.5, level + 2);
-			put_operator(equation, np, TIMES, level + 1);
 			rf_put_frac(equation, np, rf_frac_divide(rf_frac_scale(cp->q, 3, 2), cp->p), level + 7);
 			put_operator(equation, np, TIMES, level + 6);
 			rf_put_frac(equation, np, rf_frac_divide(rf_frac_constant(-3, 1), cp->p), level + 8);
@@ -3997,20 +4017,20 @@ rf_put_cubic_root (token_type *equation, int *np, rf_cubic *cp, int k, int level
  * The depressed form of the quartic f in v, and the root m of its cubic. With that, the quartic is
  * (t^2 + p/2 + m)^2 = (t*(2*m)^(1/2) - q/(2*(2*m)^(1/2)))^2, the formula of Ferrari.
  *
- * Return false if it is not known which of the four roots are real: if the coefficients are not numbers,
- * or two roots are too close to each other.
+ * Return which of its four roots are real, as a bit for each, see rf_put_quartic_root(). -1 if that is not known:
+ * if the coefficients are not numbers, or two roots are too close to each other.
  */
 static int
 rf_depress_quartic (rf_poly f, int v, rf_quartic *qp)
 {
 	rf_frac	a = rf_from_poly(rf_coefficient(f, v, 4)), b, c, d, e, b2;
 	double	p, q, r, m, mp, mq, shift, t, size;
-	int	k;
+	int	k, real = 0;
 
-	b = rf_frac_divide(rf_from_poly(rf_coefficient(f, v, 3)), a);
-	c = rf_frac_divide(rf_from_poly(rf_coefficient(f, v, 2)), a);
-	d = rf_frac_divide(rf_from_poly(rf_coefficient(f, v, 1)), a);
-	e = rf_frac_divide(rf_from_poly(rf_coefficient(f, v, 0)), a);
+	b = rf_monic(f, v, 3, a);
+	c = rf_monic(f, v, 2, a);
+	d = rf_monic(f, v, 1, a);
+	e = rf_monic(f, v, 0, a);
 	b2 = rf_frac_mul(b, b);
 	qp->shift = rf_frac_scale(b, 1, 4);
 	qp->p = rf_frac_add(c, rf_frac_scale(b2, 3, 8), -1);
@@ -4018,24 +4038,24 @@ rf_depress_quartic (rf_poly f, int v, rf_quartic *qp)
 	qp->r = rf_frac_add(rf_frac_add(rf_frac_add(rf_frac_scale(rf_frac_mul(b2, b2), -3, 256), rf_frac_scale(rf_frac_mul(b2, c), 1, 16), 1),
 	    rf_frac_scale(rf_frac_mul(b, d), 1, 4), -1), e, 1);
 	if (!rf_frac_value(qp->p, &p) || !rf_frac_value(qp->q, &q) || !rf_frac_value(qp->r, &r))
-		return false;
+		return -1;
 	if (q == 0.0) {			/* a quadratic in t^2 */
 		t = p * p - 4.0 * r;
 		size = p * p + 4.0 * fabs(r);
 		if (fabs(t) < 1e-9 * size)
-			return false;
+			return -1;
 		for (k = 0; k < 4; k++) {
 			m = (k & 2) ? -p - sqrt(fabs(t)) : -p + sqrt(fabs(t));
 			if (fabs(m) < 1e-9 * (fabs(p) + sqrt(fabs(t))))
-				return false;
-			qp->real[k] = (t > 0.0 && m > 0.0);
+				return -1;
+			real |= (t > 0.0 && m > 0.0) << k;
 		}
-		return true;
+		return real;
 	}
 	rf_depress(qp->p, rf_frac_add(rf_frac_scale(rf_frac_mul(qp->p, qp->p), 1, 4), qp->r, -1),
 	    rf_frac_scale(rf_frac_mul(qp->q, qp->q), -1, 8), &qp->m);
 	if (!rf_frac_value(qp->m.p, &mp) || !rf_frac_value(qp->m.q, &mq) || !rf_frac_value(qp->m.shift, &shift))
-		return false;
+		return -1;
 	if (qp->m.kinds & 1) {
 		qp->k = -1;
 		t = sqrt(mq * mq / 4.0 + mp * mp * mp / 27.0);
@@ -4049,16 +4069,16 @@ rf_depress_quartic (rf_poly f, int v, rf_quartic *qp)
 	}
 	m -= shift;
 	if (!(m > 0.0))
-		return false;
+		return -1;
 	for (k = 0; k < 4; k++) {
 		t = (k & 1) ? 2.0 * q / sqrt(2.0 * m) : -2.0 * q / sqrt(2.0 * m);
 		size = 2.0 * fabs(p) + 2.0 * m + fabs(t);
 		t += -2.0 * p - 2.0 * m;
 		if (fabs(t) < 1e-9 * size)
-			return false;
-		qp->real[k] = (t > 0.0);
+			return -1;
+		real |= (t > 0.0) << k;
 	}
-	return true;
+	return real;
 }
 
 /*
@@ -4130,7 +4150,7 @@ rf_polish (rf_poly f, int v, double *xp)
 	int	i, k, d = rf_degree(f, v);
 
 	for (k = 0; k <= d; k++) {
-		if (d > 4 || !rf_frac_value(rf_from_poly(rf_coefficient(f, v, k)), &c[k]))
+		if (!rf_frac_value(rf_from_poly(rf_coefficient(f, v, k)), &c[k]))
 			return;
 	}
 	for (i = 0; i < 3; i++) {
@@ -4145,23 +4165,33 @@ rf_polish (rf_poly f, int v, double *xp)
 	*xp = x;
 }
 
+static void
+rf_add_item (rf_item *items, int *np, int max, const rf_item *item)
+{
+	if (*np >= max)
+		rf_fail();
+	items[(*np)++] = *item;
+}
+
 /*
  * Split the numerator of the expression in p[] into factors with variable "v", if it is a rational function of v:
  * v itself, if it is a root, and the factors without repeated ones. Of these, a polynomial with numbers as coefficients
  * is factored completely, or if they are too large for that, has a linear factor for each rational root split off.
  * Instead of a cubic or quartic factor, its roots are used, as v-root.
  * Each is stored in an equation space of its own, with 0 on the right side.
+ * inexact[] is set to true for those that are roots of a cubic with other variables in its coefficients:
+ * these lose digits where a root is close to another one, or much smaller than the coefficients.
  *
  * Return the number of factors, 0 if this is not possible or doesn't make the polynomial smaller.
  */
 int
-polynomial_factors (token_type *p, int n, long v, int *ens, int max_factors)
+polynomial_factors (token_type *p, int n, long v, int *ens, char *inexact, int max_factors)
 {
 	rf_poly	f, sqf[RF_ATOMS], *out;
 	rf_frac	r;
 	rf_item	*items, item;
 	rf_frac	lead;
-	int	i, j, k, kv, d, n_sqf, n_out = 0, n_items = 0, en;
+	int	i, j, k, kv, d, degree, real, n_sqf, n_out = 0, n_items = 0, en;
 
 	if (!rf_start() || setjmp(rf_jmp) != 0)
 		return 0;
@@ -4204,45 +4234,40 @@ polynomial_factors (token_type *p, int n, long v, int *ens, int max_factors)
 			out[n_out++] = sqf[i];
 		}
 	}
-	if (n_out == 0 || (n_out == 1 && rf_degree(out[0], kv) == d && d != 3 && d != 4))
-		return 0;		/* no smaller polynomials */
+	if (n_out == 0)
+		return 0;
 	items = (rf_item *) rf_alloc(max_factors * sizeof(rf_item));
 	for (i = 0; i < n_out; i++) {
-		if (n_items + 4 > max_factors)
-			return 0;
 		memset(&item, 0, sizeof(item));
 		item.f = out[i];
-		d = rf_degree(out[i], kv);
-		if (d == 4) {
+		degree = rf_degree(out[i], kv);
+		if (degree == 4) {
 			item.quartic = (rf_quartic *) rf_alloc(sizeof(rf_quartic));
-			if (rf_depress_quartic(out[i], kv, item.quartic)) {
-				k = item.quartic->real[0] + item.quartic->real[1] + item.quartic->real[2] + item.quartic->real[3];
-				for (item.k = 0; item.k < 4; item.k++) {
-					if (k == 0 || item.quartic->real[item.k])	/* if there is none, the caller sees that */
-						items[n_items++] = item;
-				}
-				continue;
+			real = rf_depress_quartic(out[i], kv, item.quartic);
+			if (real == 0)
+				real = 15;	/* all four, the caller sees that they are not real */
+			for (item.k = 0; real > 0 && item.k < 4; item.k++) {
+				if ((real >> item.k) & 1)
+					rf_add_item(items, &n_items, max_factors, &item);
 			}
+			if (real > 0)
+				continue;
 			item.quartic = NULL;
 		}
-		if (d != 3) {
-			if (n_out == 1)
-				return 0;	/* nothing was done */
-			items[n_items++] = item;
+		if (degree != 3) {
+			if (n_out == 1 && degree == d)
+				return 0;	/* no smaller polynomial */
+			rf_add_item(items, &n_items, max_factors, &item);
 			continue;
 		}
 		lead = rf_from_poly(rf_coefficient(out[i], kv, 3));
 		item.cubic = (rf_cubic *) rf_alloc(sizeof(rf_cubic));
-		rf_depress(rf_frac_divide(rf_from_poly(rf_coefficient(out[i], kv, 2)), lead),
-		    rf_frac_divide(rf_from_poly(rf_coefficient(out[i], kv, 1)), lead),
-		    rf_frac_divide(rf_from_poly(rf_coefficient(out[i], kv, 0)), lead), item.cubic);
-		if (!item.cubic->numbers)
-			inexact_cubic = true;
+		rf_depress(rf_monic(out[i], kv, 2, lead), rf_monic(out[i], kv, 1, lead), rf_monic(out[i], kv, 0, lead), item.cubic);
 		for (item.k = -1; item.k <= 3; item.k++) {
 			if ((item.k < 0 && !(item.cubic->kinds & 1)) || (item.k >= 0 && item.k < 3 && !(item.cubic->kinds & 2))
 			    || (item.k == 3 && item.cubic->kinds != 4))
 				continue;
-			items[n_items++] = item;
+			rf_add_item(items, &n_items, max_factors, &item);
 		}
 	}
 	for (i = 0; i < n_items; i++) {
@@ -4259,11 +4284,12 @@ polynomial_factors (token_type *p, int n, long v, int *ens, int max_factors)
 			rf_put_poly(lhs[en], &n_lhs[en], items[i].f, 1);
 		}
 		elim_loop(lhs[en], &n_lhs[en]);
+		inexact[i] = (items[i].cubic && !items[i].cubic->numbers);
 		if ((items[i].cubic || items[i].quartic) && n_lhs[en] == 3 && lhs[en][2].kind == CONSTANT) {
-			lhs[en][2].token.constant = -lhs[en][2].token.constant;		/* v minus the root, or plus */
-			if (lhs[en][1].token.operatr == MINUS)
+			if (lhs[en][1].token.operatr == PLUS) {		/* make it v minus the root */
 				lhs[en][2].token.constant = -lhs[en][2].token.constant;
-			lhs[en][1].token.operatr = MINUS;
+				lhs[en][1].token.operatr = MINUS;
+			}
 			rf_polish(items[i].f, kv, &lhs[en][2].token.constant);
 		}
 		put_constant(rhs[en], &n_rhs[en], 0.0, 1);

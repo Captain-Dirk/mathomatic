@@ -23,6 +23,9 @@ George Gesslein II, P.O. Box 224, Lansing, NY  14882-0224  USA.
  */
 
 #include "includes.h"
+
+static long	inferred[100];		/* the variables that infer_positive() marked as positive, */
+static int	n_inferred;		/* and how many there are */
 #if	UNIX || CYGWIN
 #include <sys/ioctl.h>
 #include <termios.h>
@@ -473,6 +476,7 @@ clear_all(void)
 /* reset everything to a known state */
 	CLEAR_ARRAY(sign_array);
 	CLEAR_ARRAY(var_positive);
+	n_inferred = 0;
 	init_gvars();
 }
 
@@ -697,6 +701,7 @@ is_positive (token_type *p, int n)
 /*
  * Mark the variables as positive that have to be for an expression to be real: those that are the only thing
  * in a logarithm that is not known to be positive, like b in ln(b), ln(2/b), or ln(a*b^3) for a positive a.
+ * This holds for the expression only, so take it back with forget_inferred() when done with that.
  *
  * Return true if there are new ones.
  */
@@ -704,7 +709,6 @@ int
 infer_positive (token_type *p, int n)
 {
 	part_type	factors[MAX_PARTS];
-	double		numerator, denominator;
 	long		v;
 	int		i, j, k, start, end, loc, found, any = false;
 
@@ -722,20 +726,37 @@ infer_positive (token_type *p, int n)
 				loc = outer_operator(p, start, end);
 /* an odd power has the sign of its base */
 				if (loc == start + 1 && loc == end - 2 && p[loc].token.operatr == POWER && p[loc+1].kind == CONSTANT
-				    && f_to_fraction(p[loc+1].token.constant, &numerator, &denominator) && fmod(numerator, 2.0) != 0.0)
+				    && keeps_sign(p[loc+1].token.constant))
 					end = start + 1;
 				if (v || end != start + 1 || p[start].kind != VARIABLE || p[start].token.variable < VAR_OFFSET
 				    || (p[start].token.variable & VAR_MASK) != p[start].token.variable)
 					break;
 				v = p[start].token.variable;
 			}
-			if (j >= k && v) {
+			if (j >= k && v && n_inferred < ARR_CNT(inferred)) {
 				set_positive_var(v, true);
+				inferred[n_inferred++] = v;
 				found = any = true;
 			}
 		}
 	} while (found);
 	return any;
+}
+
+/*
+ * Return how many variables infer_positive() has marked so far, and take back those that came after such a mark.
+ */
+int
+inferred_mark (void)
+{
+	return n_inferred;
+}
+
+void
+forget_inferred (int mark)
+{
+	while (n_inferred > mark)
+		set_positive_var(inferred[--n_inferred], false);
 }
 
 /*
@@ -1878,9 +1899,14 @@ normal_below (double x)
 
 /*
  * The functions that math.h does not have. Each is the body of a macro, so that function_source() has the very same
- * as text, for programs that use the code of list_code(). That is why there are no macros of math.h like NAN in them,
- * and no comments: sqrt(-1.0) is NaN, and -log(0.0) is infinity.
+ * as text, for programs that use the code of list_code(). That is why there are no macros of math.h like NAN in them:
+ * sqrt(-1.0) is NaN, and -log(0.0) is infinity.
+ *
+ * That code may be compiled with options like -ffast-math, which make a compiler leave out or turn around
+ * any comparison that is there for infinity or NaN. So these are seen by their bits.
  */
+#define	NOT_FINITE(bits, x)	((bits).d = (x), (((bits).u >> 52) & 0x7ff) == 0x7ff)
+#define	BITS			union { double d; unsigned long long u; }
 
 /*
  * The x below which the probability of a normally distributed value is p: algorithm AS241 of M. J. Wichura, 1988.
@@ -1909,9 +1935,10 @@ double name (double p)	\
 		5.99832206555887937690e-1, 1.0 };	\
 	const double	*u = a, *v = b;	\
 	double		q = p - 0.5, r, x, y;	\
+	BITS		bits;	\
 	int		i;	\
 	\
-	if (!(p >= 0.0 && p <= 1.0))	\
+	if (NOT_FINITE(bits, p) || !(p >= 0.0 && p <= 1.0))	\
 		return sqrt(-1.0);	\
 	if (p == 0.0 || p == 1.0)	\
 		return (q < 0.0) ? log(0.0) : -log(0.0);	\
@@ -1951,11 +1978,14 @@ double name (double p)	\
 double name (double x)	\
 {	\
 	double	w, p, f, t, l;	\
+	BITS	bits;	\
 	int	i;	\
 	\
+	if (NOT_FINITE(bits, x))	\
+		return (lower || x < 0.0) ? sqrt(-1.0) : x;	\
 	if (!(x >= -0.36787944117144233) || (lower && x >= 0.0))	\
 		return (lower && x == 0.0) ? log(0.0) : sqrt(-1.0);	\
-	if (x == 0.0 || x - x != 0.0)	\
+	if (x == 0.0)	\
 		return x;	\
 	p = sqrt(2.0 * (2.718281828459045 * x + 1.0));	\
 	if (lower) {	\
@@ -1989,7 +2019,10 @@ double name (double x)	\
 double name (double x)	\
 {	\
 	double	d = 0.0, f;	\
+	BITS	bits;	\
 	\
+	if (NOT_FINITE(bits, x))	\
+		return (x < 0.0) ? sqrt(-1.0) : x;	\
 	if (x <= 0.0) {	\
 		if (x == floor(x))	\
 			return sqrt(-1.0);	\
@@ -2006,53 +2039,46 @@ double name (double x)	\
 /*
  * Newton's method for a function of several variables, to find the x[k] for which it is 0. It starts at the
  * given x[k] and leaves the root there. "slope" is the derivative by x[k], and both get the context.
- * A step after which the function is not smaller is halved until it is. This ends when the function is 0,
- * when a step is as small as the rounding errors of x[k], or when no step makes the function smaller
- * and the last one was tiny. If there is no root to be found this way, x[k] is as it was and NaN is returned.
- * A number is seen to be not finite by its bits, because compilers that are told to calculate fast
- * leave out any other test.
+ * A step after which the function is not smaller is halved until it is, or until it no longer changes x[k].
+ * This ends when the function is 0, when a step is as small as the rounding errors of x[k], or when no step
+ * makes the function smaller and the first one tried was tiny. If there is no root to be found this way,
+ * x[k] is as it was and NaN is returned.
  */
 #define	NEWTON_SOURCE(name)	\
 double name (double (*function)(const double *, void *), double (*slope)(const double *, void *), void *context, double *x, int k)	\
 {	\
-	union { double d; unsigned long long u; }	bits;	\
 	double	start = x[k], t = start, f, f2 = 0.0, step, first;	\
-	int	i, j, found = 0;	\
+	BITS	bits;	\
+	int	i, j;	\
 	\
 	f = function(x, context);	\
-	for (i = 0; i < 100 && !found; i++) {	\
-		bits.d = f;	\
-		if (((bits.u >> 52) & 0x7ff) == 0x7ff)	\
-			break;	\
-		if (f == 0.0) {	\
-			found = 1;	\
-			break;	\
-		}	\
+	for (i = 0; i < 100 && !NOT_FINITE(bits, f); i++) {	\
+		if (f == 0.0)	\
+			return t;	\
 		first = step = f / slope(x, context);	\
-		for (j = 0; j < 40; j++) {	\
+		for (j = 0; j < 40; j++, step *= 0.5) {	\
+			if (fabs(step) < 5.0e-17 * fabs(t)) {	\
+				j = 40;	\
+				break;	\
+			}	\
 			x[k] = t - step;	\
 			f2 = function(x, context);	\
-			bits.d = f2 + x[k];	\
-			if (((bits.u >> 52) & 0x7ff) != 0x7ff && fabs(f2) < fabs(f))	\
+			if (!NOT_FINITE(bits, f2 + x[k]) && fabs(f2) < fabs(f))	\
 				break;	\
-			step *= 0.5;	\
 		}	\
 		if (j >= 40) {	\
 			x[k] = t;	\
-			bits.d = first;	\
-			found = (((bits.u >> 52) & 0x7ff) != 0x7ff && fabs(first) <= 1.0e-9 * fabs(t) + 1.0e-300);	\
+			if (!NOT_FINITE(bits, first) && fabs(first) <= 1.0e-9 * fabs(t) + 1.0e-300)	\
+				return t;	\
 			break;	\
 		}	\
 		t = x[k];	\
 		f = f2;	\
-		found = (j == 0 && fabs(step) <= 4.0e-16 * fabs(t));	\
+		if (j == 0 && fabs(step) <= 4.0e-16 * fabs(t))	\
+			return t;	\
 	}	\
-	if (!found) {	\
-		x[k] = start;	\
-		return sqrt(-1.0);	\
-	}	\
-	x[k] = t;	\
-	return t;	\
+	x[k] = start;	\
+	return sqrt(-1.0);	\
 }
 
 NORMINV_SOURCE(normal_inverse)
@@ -2081,4 +2107,15 @@ function_source (const char *name)
 	if (strcmp(name, "newton") == 0)
 		return SOURCE_OF(NEWTON_SOURCE(newton));
 	return NULL;
+}
+
+/*
+ * Return the names that function_source() knows, one after the other from 0 on, then NULL.
+ */
+const char *
+function_source_name (int i)
+{
+	static const char	*const names[] = { "norminv", "lambertw", "lambertwm1", "digamma", "newton" };
+
+	return (i >= 0 && i < ARR_CNT(names)) ? names[i] : NULL;
 }

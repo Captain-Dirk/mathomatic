@@ -283,12 +283,34 @@ parse_side (parse_arguments *a, token_type *side, int *np, char *cp)
 	return cp;
 }
 
+/*
+ * Make an equation space the relation, with these variables.
+ */
+static void
+store_relation (matho_relation *r, char **names, const char *positive, int n, int en)
+{
+	int	i;
+
+	r->names = (char **) allocate((n + 1) * sizeof(char *));
+	r->positive = (char *) allocate(n + 1);
+	for (i = 0; i < n; i++) {
+		r->names[i] = copy_string(names[i], strlen(names[i]));
+		r->positive[i] = (positive && positive[i]);
+		r->n_names++;
+	}
+	r->left = (token_type *) allocate(n_lhs[en] * sizeof(token_type));
+	memcpy(r->left, lhs[en], n_lhs[en] * sizeof(token_type));
+	r->n_left = n_lhs[en];
+	r->right = (token_type *) allocate(n_rhs[en] * sizeof(token_type));
+	memcpy(r->right, rhs[en], n_rhs[en] * sizeof(token_type));
+	r->n_right = n_rhs[en];
+}
+
 static void
 parse_task (void *argument)
 {
 	parse_arguments	*a = (parse_arguments *) argument;
-	matho_relation	*r = a->relation;
-	int		i, j, n, en;
+	int		j, n, en;
 	char		*cp;
 
 	if (a->variables) {
@@ -315,18 +337,7 @@ parse_task (void *argument)
 		syntax_error(cp - a->text, "Only one relation is allowed.");
 	for (n = 0; var_names[n]; n++)
 		;
-	r->names = (char **) allocate((n + 1) * sizeof(char *));
-	r->positive = (char *) allocate(n + 1);
-	for (i = 0; i < n; i++) {
-		r->names[i] = copy_string(var_names[i], strlen(var_names[i]));
-		r->n_names++;
-	}
-	r->left = (token_type *) allocate(n_lhs[en] * sizeof(token_type));
-	memcpy(r->left, lhs[en], n_lhs[en] * sizeof(token_type));
-	r->n_left = n_lhs[en];
-	r->right = (token_type *) allocate(n_rhs[en] * sizeof(token_type));
-	memcpy(r->right, rhs[en], n_rhs[en] * sizeof(token_type));
-	r->n_right = n_rhs[en];
+	store_relation(a->relation, var_names, NULL, n, en);
 }
 
 EXPORT matho_relation *
@@ -421,13 +432,14 @@ typedef struct {
 	const matho_expression	*expression;	/* the operand, if any */
 	int			variable;
 	int			by;		/* the variable to differentiate by */
+	matho_relation		*made;		/* a new relation */
 	matho_language		language;
 	const char *const	*names;
 	matho_expression	*result;
 } task_arguments;
 
 /*
- * Copy the relation to a new equation space and return its number.
+ * Make the variables of a relation known to the engine, and which of them are positive.
  */
 static void
 load_variables (const matho_relation *relation)
@@ -439,6 +451,9 @@ load_variables (const matho_relation *relation)
 		set_positive_var(VAR_OFFSET + i, relation->positive[i]);
 }
 
+/*
+ * Copy the relation to a new equation space and return its number.
+ */
 static int
 load_relation (const matho_relation *relation)
 {
@@ -506,25 +521,30 @@ matho_conditional (const matho_expression *root)
 	return root ? root->conditional : false;
 }
 
+/*
+ * Make the left side of an equation space the difference of both sides.
+ */
+static void
+make_residual (int en)
+{
+	int	i;
+
+	for (i = 0; i < n_lhs[en]; i++)
+		lhs[en][i].level++;
+	put_operator(lhs[en], &n_lhs[en], MINUS, 1);
+	put_expression(lhs[en], &n_lhs[en], rhs[en], n_rhs[en], 2);
+}
+
 static void
 residual_task (void *argument)
 {
 	task_arguments	*a = (task_arguments *) argument;
-	int		i, en, n;
+	int		en;
 
 	if (a->relation == NULL)
 		fail(MATHO_BAD_ARGUMENT, "Relation missing.");
 	en = load_relation(a->relation);
-	n = n_lhs[en];
-	if (n + 1 + n_rhs[en] > n_tokens)
-		error_huge();
-	blt(&lhs[en][n+1], rhs[en], n_rhs[en] * sizeof(token_type));
-	n_lhs[en] += 1 + n_rhs[en];
-	for (i = 0; i < n_lhs[en]; i++)
-		lhs[en][i].level++;
-	lhs[en][n].level = 1;
-	lhs[en][n].kind = OPERATOR;
-	lhs[en][n].token.operatr = MINUS;
+	make_residual(en);
 	organize(lhs[en], &n_lhs[en]);
 	a->result = new_expression(a->relation, lhs[en], n_lhs[en]);
 }
@@ -539,13 +559,45 @@ matho_residual (matho_relation *relation, matho_error *error)
 	return run(residual_task, &a, error) ? a.result : NULL;
 }
 
+/*
+ * Simplify the left side of an equation space, with the usual checks: by solving for a variable
+ * that is put on the right side. The variables of the relation have to be loaded.
+ *
+ * Return it as an expression of the relation. "message" is the error if it is infinite.
+ */
+static matho_expression *
+simplified (matho_relation *relation, int en, const char *message)
+{
+	root_type	roots[MAX_ROOTS];
+	long		result = VAR_OFFSET + relation->n_names;
+
+	var_names[relation->n_names] = copy_string("result", 6);
+	n_rhs[en] = 0;
+	put_variable(rhs[en], &n_rhs[en], result, 1);
+	if (find_roots(en, result, roots) == 1)
+		return new_expression(relation, rhs[roots[0].en], n_rhs[roots[0].en]);
+	if (exp_contains_nan(lhs[en], n_lhs[en]) || exp_contains_infinity(lhs[en], n_lhs[en]))
+		fail(MATHO_UNSOLVED, message);
+	return new_expression(relation, lhs[en], n_lhs[en]);
+}
+
+/*
+ * The same for a derivative, which has to be real.
+ */
+static matho_expression *
+simplified_derivative (matho_relation *relation, int en)
+{
+	simp_trivial(lhs[en], &n_lhs[en]);
+	if (found_var(lhs[en], n_lhs[en], IMAGINARY))
+		fail(MATHO_UNSOLVED, "The derivative is not real.");
+	return simplified(relation, en, "The derivative is infinite.");
+}
+
 static void
 derivative_task (void *argument)
 {
 	task_arguments	*a = (task_arguments *) argument;
-	root_type	roots[MAX_ROOTS];
 	int		en;
-	long		result;
 
 	if (a->expression == NULL)
 		fail(MATHO_BAD_ARGUMENT, "Expression missing.");
@@ -557,22 +609,7 @@ derivative_task (void *argument)
 	load_side(lhs[en], &n_lhs[en], a->expression->tokens, a->expression->n_tokens);
 	if (!differentiate(lhs[en], &n_lhs[en], VAR_OFFSET + a->variable))
 		fail(MATHO_UNSOLVED, "Unable to differentiate this.");
-	simp_trivial(lhs[en], &n_lhs[en]);
-	if (found_var(lhs[en], n_lhs[en], IMAGINARY))
-		fail(MATHO_UNSOLVED, "The derivative is not real.");
-/* This is for simplifying it, with the usual checks: */
-	result = VAR_OFFSET + a->relation->n_names;
-	var_names[a->relation->n_names] = copy_string("result", 6);
-	rhs[en][0] = zero_token;
-	rhs[en][0].kind = VARIABLE;
-	rhs[en][0].token.variable = result;
-	n_rhs[en] = 1;
-	if (find_roots(en, result, roots) == 1)
-		a->result = new_expression(a->relation, rhs[roots[0].en], n_rhs[roots[0].en]);
-	else if (exp_contains_nan(lhs[en], n_lhs[en]) || exp_contains_infinity(lhs[en], n_lhs[en]))
-		fail(MATHO_UNSOLVED, "The derivative is infinite.");
-	else
-		a->result = new_expression(a->relation, lhs[en], n_lhs[en]);
+	a->result = simplified_derivative(a->relation, en);
 }
 
 EXPORT const matho_expression *
@@ -594,10 +631,7 @@ static void
 implicit_task (void *argument)
 {
 	task_arguments	*a = (task_arguments *) argument;
-	root_type	roots[MAX_ROOTS];
-	token_type	*slope;
-	long		result;
-	int		i, en, n, n_slope;
+	int		i, en;
 
 	if (a->relation == NULL)
 		fail(MATHO_BAD_ARGUMENT, "Relation missing.");
@@ -606,41 +640,17 @@ implicit_task (void *argument)
 	if (!matho_variable_used(a->relation, a->variable))
 		fail(MATHO_BAD_ARGUMENT, "The variable is not in the relation.");
 	en = load_relation(a->relation);
-	for (i = 0; i < n_lhs[en]; i++)
-		lhs[en][i].level++;
-	put_operator(lhs[en], &n_lhs[en], MINUS, 1);
-	put_expression(lhs[en], &n_lhs[en], rhs[en], n_rhs[en], 2);
-	n = n_lhs[en];
-	blt(rhs[en], lhs[en], n * sizeof(token_type));
-	n_rhs[en] = n;
+	make_residual(en);
+	blt(rhs[en], lhs[en], n_lhs[en] * sizeof(token_type));
+	n_rhs[en] = n_lhs[en];
 	if (!differentiate(lhs[en], &n_lhs[en], VAR_OFFSET + a->by) || !differentiate(rhs[en], &n_rhs[en], VAR_OFFSET + a->variable))
 		fail(MATHO_UNSOLVED, "Unable to differentiate this.");
-	n_slope = n_rhs[en];
-	slope = (token_type *) allocate(n_slope * sizeof(token_type));
-	blt(slope, rhs[en], n_slope * sizeof(token_type));
 	for (i = 0; i < n_lhs[en]; i++)
 		lhs[en][i].level += 2;
 	put_operation(lhs[en], &n_lhs[en], TIMES, -1.0, 2);
 	put_operator(lhs[en], &n_lhs[en], DIVIDE, 1);
-	n = n_lhs[en];
-	put_expression(lhs[en], &n_lhs[en], slope, n_slope, 2);
-	free(slope);
-	simp_trivial(lhs[en], &n_lhs[en]);
-	if (found_var(lhs[en], n_lhs[en], IMAGINARY))
-		fail(MATHO_UNSOLVED, "The derivative is not real.");
-/* This is for simplifying it, with the usual checks: */
-	result = VAR_OFFSET + a->relation->n_names;
-	var_names[a->relation->n_names] = copy_string("result", 6);
-	rhs[en][0] = zero_token;
-	rhs[en][0].kind = VARIABLE;
-	rhs[en][0].token.variable = result;
-	n_rhs[en] = 1;
-	if (find_roots(en, result, roots) == 1)
-		a->result = new_expression(a->relation, rhs[roots[0].en], n_rhs[roots[0].en]);
-	else if (exp_contains_nan(lhs[en], n_lhs[en]) || exp_contains_infinity(lhs[en], n_lhs[en]))
-		fail(MATHO_UNSOLVED, "The derivative is infinite.");
-	else
-		a->result = new_expression(a->relation, lhs[en], n_lhs[en]);
+	put_expression(lhs[en], &n_lhs[en], rhs[en], n_rhs[en], 2);
+	a->result = simplified_derivative(a->relation, en);
 }
 
 EXPORT const matho_expression *
@@ -660,14 +670,12 @@ matho_implicit (matho_relation *relation, int variable, int by, matho_error *err
 #define	MAX_SYSTEM	16	/* maximum number of relations that are solved together */
 
 typedef struct {
-	const matho_relation	*relation;	/* what the variables are replaced in, if it is not the expression */
+	matho_relation		*relation;	/* what the new expression is made for */
 	const matho_expression	*expression;
-	matho_relation		*owner;		/* the relation that the new expression is made for */
 	int			n;
 	int			variables[MAX_SYSTEM];
 	const matho_expression	*replacements[MAX_SYSTEM];
-	matho_relation		*new_relation;
-	matho_expression	*new_expression;
+	matho_expression	*result;
 } replace_arguments;
 
 static int
@@ -684,97 +692,84 @@ same_variables (const matho_relation *a, const matho_relation *b)
 	return true;
 }
 
+/*
+ * Replace a variable with an expression, which must be of a relation with the same variables as "relation".
+ */
 static void
-replace_variables (const replace_arguments *a, token_type *side, int *np)
+replace_variable (const matho_relation *relation, token_type *side, int *np, int variable, const matho_expression *expression)
 {
-	int	i;
-
-	for (i = 0; i < a->n; i++) {
-		if (a->replacements[i] == NULL || !same_variables(a->replacements[i]->relation, a->owner))
-			fail(MATHO_BAD_ARGUMENT, "The expression is not of a relation with the same variables.");
-		if (a->variables[i] < 0 || a->variables[i] >= a->owner->n_names)
-			fail(MATHO_BAD_ARGUMENT, "There is no such variable.");
-		subst_var_with_exp(side, np, a->replacements[i]->tokens, a->replacements[i]->n_tokens, VAR_OFFSET + a->variables[i]);
-	}
+	if (expression == NULL || !same_variables(expression->relation, relation))
+		fail(MATHO_BAD_ARGUMENT, "The expression is not of a relation with the same variables.");
+	if (variable < 0 || variable >= relation->n_names)
+		fail(MATHO_BAD_ARGUMENT, "There is no such variable.");
+	subst_var_with_exp(side, np, expression->tokens, expression->n_tokens, VAR_OFFSET + variable);
 	organize(side, np);
 }
 
 /*
- * Replace variables with expressions: in a relation, which makes a new one, or in an expression,
- * which makes a simplified one for the owner.
+ * Make a new relation of one, with a variable replaced.
  */
 static void
-replace_task (void *argument)
+substitute_task (void *argument)
 {
-	replace_arguments	*a = (replace_arguments *) argument;
-	matho_relation		*r;
-	root_type		roots[MAX_ROOTS];
-	long			result;
-	int			i, en;
+	task_arguments	*a = (task_arguments *) argument;
+	int		en;
 
-	if (a->owner == NULL)
+	if (a->relation == NULL)
 		fail(MATHO_BAD_ARGUMENT, "Relation missing.");
-	load_variables(a->owner);
-	if (a->expression) {
-		if (!same_variables(a->expression->relation, a->owner))
-			fail(MATHO_BAD_ARGUMENT, "The expression is not of a relation with the same variables.");
-		en = next_espace();
-		load_side(lhs[en], &n_lhs[en], a->expression->tokens, a->expression->n_tokens);
-		replace_variables(a, lhs[en], &n_lhs[en]);
-/* This is for simplifying it, with the usual checks: */
-		result = VAR_OFFSET + a->owner->n_names;
-		var_names[a->owner->n_names] = copy_string("result", 6);
-		rhs[en][0] = zero_token;
-		rhs[en][0].kind = VARIABLE;
-		rhs[en][0].token.variable = result;
-		n_rhs[en] = 1;
-		if (find_roots(en, result, roots) == 1)
-			a->new_expression = new_expression(a->owner, rhs[roots[0].en], n_rhs[roots[0].en]);
-		else
-			a->new_expression = new_expression(a->owner, lhs[en], n_lhs[en]);
-		return;
-	}
 	en = load_relation(a->relation);
-	replace_variables(a, lhs[en], &n_lhs[en]);
-	replace_variables(a, rhs[en], &n_rhs[en]);
-	r = a->new_relation;
-	r->names = (char **) allocate((a->owner->n_names + 1) * sizeof(char *));
-	r->positive = (char *) allocate(a->owner->n_names + 1);
-	for (i = 0; i < a->owner->n_names; i++) {
-		r->names[i] = copy_string(a->owner->names[i], strlen(a->owner->names[i]));
-		r->positive[i] = a->owner->positive[i];
-		r->n_names++;
-	}
-	r->left = (token_type *) allocate(n_lhs[en] * sizeof(token_type));
-	memcpy(r->left, lhs[en], n_lhs[en] * sizeof(token_type));
-	r->n_left = n_lhs[en];
-	r->right = (token_type *) allocate(n_rhs[en] * sizeof(token_type));
-	memcpy(r->right, rhs[en], n_rhs[en] * sizeof(token_type));
-	r->n_right = n_rhs[en];
+	replace_variable(a->relation, lhs[en], &n_lhs[en], a->variable, a->expression);
+	replace_variable(a->relation, rhs[en], &n_rhs[en], a->variable, a->expression);
+	store_relation(a->made, a->relation->names, a->relation->positive, a->relation->n_names, en);
 }
 
 EXPORT matho_relation *
 matho_substitute (const matho_relation *relation, int variable, const matho_expression *expression, matho_error *error)
 {
-	replace_arguments	a;
+	task_arguments	a;
 
 	memset(&a, 0, sizeof(a));
-	a.relation = relation;
-	a.owner = (matho_relation *) relation;		/* only read */
-	a.n = 1;
-	a.variables[0] = variable;
-	a.replacements[0] = expression;
-	a.new_relation = (matho_relation *) calloc(1, sizeof(*a.new_relation));
-	if (a.new_relation == NULL) {
+	a.relation = (matho_relation *) relation;	/* only read */
+	a.variable = variable;
+	a.expression = expression;
+	a.made = (matho_relation *) calloc(1, sizeof(*a.made));
+	if (a.made == NULL) {
 		set_error(error, MATHO_NO_MEMORY, -1, "Out of memory.");
 		return NULL;
 	}
-	if (!run(replace_task, &a, error)) {
-		matho_relation_free(a.new_relation);
+	if (!run(substitute_task, &a, error)) {
+		matho_relation_free(a.made);
 		return NULL;
 	}
-	return a.new_relation;
+	return a.made;
 }
+
+/*
+ * Make a simplified expression of one, with variables replaced.
+ */
+static void
+replace_task (void *argument)
+{
+	replace_arguments	*a = (replace_arguments *) argument;
+	int			i, en;
+
+	if (a->expression == NULL || !same_variables(a->expression->relation, a->relation))
+		fail(MATHO_BAD_ARGUMENT, "The expression is not of a relation with the same variables.");
+	load_variables(a->relation);
+	en = next_espace();
+	load_side(lhs[en], &n_lhs[en], a->expression->tokens, a->expression->n_tokens);
+	for (i = 0; i < a->n; i++)
+		replace_variable(a->relation, lhs[en], &n_lhs[en], a->variables[i], a->replacements[i]);
+	a->result = simplified(a->relation, en, "The result is infinite.");
+}
+
+typedef struct {			/* what solve_system() knows so far */
+	matho_relation		*work[MAX_SYSTEM];	/* the relations, with the variables replaced that have a root */
+	char			used[MAX_SYSTEM];	/* true for the relations that gave one */
+	char			solved[MAX_SYSTEM];	/* true for the variables that have one */
+	const matho_expression	*root[MAX_SYSTEM][MAX_SYSTEM];	/* of each relation for each variable, if tried */
+	char			tried[MAX_SYSTEM][MAX_SYSTEM];
+} system_type;
 
 /*
  * Of all unused relations and unknown variables, find the pair with the best root: a single one before
@@ -783,7 +778,7 @@ matho_substitute (const matho_relation *relation, int variable, const matho_expr
  * Return the root, NULL if no relation can be solved for any of the variables.
  */
 static const matho_expression *
-best_root (matho_relation **work, const char *used, const int *variables, const char *solved, int n, int *ip, int *jp, matho_error *error)
+best_root (system_type *s, const int *variables, int n, int *ip, int *jp, matho_error *error)
 {
 	const matho_expression	*root, *best = NULL;
 	matho_error		e;
@@ -792,17 +787,21 @@ best_root (matho_relation **work, const char *used, const int *variables, const 
 
 	set_error(error, MATHO_UNSOLVED, -1, "Unable to solve the relations for the variables.");
 	for (i = 0; i < n; i++) {
-		for (j = 0; j < n && !used[i]; j++) {
-			if (solved[j] || !matho_variable_used(work[i], variables[j]))
+		for (j = 0; j < n && !s->used[i]; j++) {
+			if (s->solved[j] || !matho_variable_used(s->work[i], variables[j]))
 				continue;
-			root = matho_solve(work[i], variables[j], &e);
-			if (root == NULL) {
-				if (e.status != MATHO_UNSOLVED && e.status != MATHO_NO_SOLUTION && e.status != MATHO_ANY_VALUE) {
+			if (!s->tried[i][j]) {
+				s->root[i][j] = matho_solve(s->work[i], variables[j], &e);
+				s->tried[i][j] = true;
+				if (s->root[i][j] == NULL && e.status != MATHO_UNSOLVED && e.status != MATHO_NO_SOLUTION
+				    && e.status != MATHO_ANY_VALUE) {
 					*error = e;		/* something that trying on does not help */
 					return NULL;
 				}
-				continue;
 			}
+			root = s->root[i][j];
+			if (root == NULL)
+				continue;
 			size = strlen(root->text) + (root->next ? 100000 : 0) + (root->conditional ? 10000 : 0);
 			if (best == NULL || size < best_size) {
 				best = root;
@@ -815,24 +814,70 @@ best_root (matho_relation **work, const char *used, const int *variables, const 
 	return best;
 }
 
+/*
+ * Solve the relations, of which s->work[] is a copy at first. There they are replaced with new ones,
+ * as variables are replaced in them.
+ *
+ * Return false if that fails at some point.
+ */
+static int
+solve_system (matho_relation *const *relations, system_type *s, const int *variables, int n,
+    const matho_expression **roots, matho_error *error)
+{
+	matho_relation		*r;
+	const matho_expression	*found[MAX_SYSTEM];	/* the root for each variable, with the ones solved later in it */
+	replace_arguments	a;
+	int			order[MAX_SYSTEM];
+	int			i, j, k, step, conditional = false;
+
+	for (step = 0; step < n; step++) {
+		found[step] = best_root(s, variables, n, &i, &j, error);
+		if (found[step] == NULL)
+			return false;
+		conditional |= (found[step]->next != NULL || found[step]->conditional);
+		order[step] = j;
+		s->used[i] = s->solved[j] = true;
+		for (k = 0; k < n; k++) {
+			if (s->used[k] || !matho_variable_used(s->work[k], variables[j]))
+				continue;
+			r = matho_substitute(s->work[k], variables[j], found[step], error);
+			if (r == NULL)
+				return false;
+			if (s->work[k] != relations[k])
+				matho_relation_free(s->work[k]);	/* made by a step before */
+			s->work[k] = r;
+			memset(s->tried[k], false, sizeof(s->tried[k]));
+		}
+	}
+/* The root found last has none of the variables in it. Put it into the one before, and so on: */
+	memset(&a, 0, sizeof(a));
+	a.relation = relations[0];
+	for (step = n - 1; step >= 0; step--) {
+		a.expression = found[step];
+		if (!run(replace_task, &a, error))
+			return false;
+		a.result->conditional = conditional;
+		roots[order[step]] = a.result;
+		a.variables[a.n] = variables[order[step]];
+		a.replacements[a.n++] = a.result;
+	}
+	return true;
+}
+
 EXPORT int
 matho_solve_system (matho_relation *const *relations, const int *variables, int n, const matho_expression **roots, matho_error *error)
 {
-	matho_relation		*work[MAX_SYSTEM], *r;
-	const matho_expression	*found[MAX_SYSTEM];	/* the root for each variable, with the ones solved later in it */
-	replace_arguments	a;
-	char			owned[MAX_SYSTEM], used[MAX_SYSTEM], solved[MAX_SYSTEM];
-	int			order[MAX_SYSTEM];
-	int			i, j, k, step, conditional = false, ok = true;
+	system_type	s;
+	int		i, j, ok;
 
 	if (relations == NULL || variables == NULL || roots == NULL || n < 1 || n > MAX_SYSTEM) {
 		set_error(error, MATHO_BAD_ARGUMENT, -1, "From 1 to 16 relations and as many variables are needed.");
 		return false;
 	}
+	memset(&s, 0, sizeof(s));
 	for (i = 0; i < n; i++) {
 		roots[i] = NULL;
-		work[i] = relations[i];
-		owned[i] = used[i] = solved[i] = false;
+		s.work[i] = relations[i];
 		for (j = 0; j < i && variables[j] != variables[i]; j++)
 			;
 		if (!same_variables(relations[i], relations[0]) || j < i || variables[i] < 0 || variables[i] >= relations[0]->n_names) {
@@ -840,46 +885,10 @@ matho_solve_system (matho_relation *const *relations, const int *variables, int 
 			return false;
 		}
 	}
-	for (step = 0; ok && step < n; step++) {
-		found[step] = best_root(work, used, variables, solved, n, &i, &j, error);
-		if (found[step] == NULL) {
-			ok = false;
-			break;
-		}
-		conditional |= (found[step]->next != NULL || found[step]->conditional);
-		order[step] = j;
-		used[i] = solved[j] = true;
-		for (k = 0; ok && k < n; k++) {
-			if (used[k] || !matho_variable_used(work[k], variables[j]))
-				continue;
-			r = matho_substitute(work[k], variables[j], found[step], error);
-			if (r == NULL) {
-				ok = false;
-				break;
-			}
-			if (owned[k])
-				matho_relation_free(work[k]);
-			work[k] = r;
-			owned[k] = true;
-		}
-	}
-/* The root found last has none of the variables in it. Put it into the one before, and so on: */
-	memset(&a, 0, sizeof(a));
-	a.owner = relations[0];
-	for (step = n - 1; ok && step >= 0; step--) {
-		a.expression = found[step];
-		a.new_expression = NULL;
-		ok = run(replace_task, &a, error);
-		if (!ok)
-			break;
-		a.new_expression->conditional = conditional;
-		roots[order[step]] = a.new_expression;
-		a.variables[a.n] = variables[order[step]];
-		a.replacements[a.n++] = a.new_expression;
-	}
+	ok = solve_system(relations, &s, variables, n, roots, error);
 	for (i = 0; i < n; i++) {
-		if (owned[i])
-			matho_relation_free(work[i]);
+		if (s.work[i] != relations[i])
+			matho_relation_free(s.work[i]);
 		if (!ok)
 			roots[i] = NULL;
 	}
@@ -958,6 +967,12 @@ matho_function_code (const char *name)
 	return name ? function_source(name) : NULL;
 }
 
+EXPORT const char *
+matho_function_name (int index)
+{
+	return function_source_name(index);
+}
+
 /* How a power with a constant exponent is calculated, in the same way as the code from list_code() does it: */
 enum {
 	POWER_ANY,		/* pow() */
@@ -971,14 +986,14 @@ enum {
 };
 
 /*
- * Return which of these it is for an exponent, and the numerator of the exponent where that is used.
+ * Return which of these it is for an exponent, which is replaced with its numerator for POWER_INTEGER
+ * and POWER_CUBE_ROOT: that is what power_of() needs for these.
  */
 static int
-power_kind (double exponent, double *numeratorp)
+power_kind (double *exponentp)
 {
-	double	denominator;
+	double	exponent = *exponentp, numerator, denominator;
 
-	*numeratorp = exponent;
 	if (exponent == 2.0)
 		return POWER_SQUARE;
 	if (exponent == 3.0)
@@ -987,19 +1002,19 @@ power_kind (double exponent, double *numeratorp)
 		return POWER_FOURTH;
 	if (exponent == 0.5)
 		return POWER_ROOT;
-	if (fmod(exponent, 1.0) != 0.0 && f_to_fraction(exponent, numeratorp, &denominator)) {
-		if (denominator == 1.0)
-			return POWER_INTEGER;
-		if (denominator == 3.0 && *numeratorp > 0.0)
-			return POWER_CUBE_ROOT;
-		if (fmod(denominator, 2.0) == 1.0 && fmod(*numeratorp, 2.0) != 0.0)
+	if (fmod(exponent, 1.0) != 0.0 && f_to_fraction(exponent, &numerator, &denominator)) {
+		if (denominator == 1.0 || (denominator == 3.0 && numerator > 0.0)) {
+			*exponentp = numerator;
+			return (denominator == 1.0) ? POWER_INTEGER : POWER_CUBE_ROOT;
+		}
+		if (fmod(denominator, 2.0) == 1.0 && fmod(numerator, 2.0) != 0.0)
 			return POWER_ODD_ROOT;
 	}
 	return POWER_ANY;
 }
 
 static double
-power_of (int kind, double base, double exponent, double numerator)
+power_of (int kind, double base, double exponent)
 {
 	switch (kind) {
 	case POWER_SQUARE:
@@ -1011,10 +1026,10 @@ power_of (int kind, double base, double exponent, double numerator)
 	case POWER_ROOT:
 		return sqrt(base);
 	case POWER_INTEGER:
-		return pow(base, numerator);
+		return pow(base, exponent);
 	case POWER_CUBE_ROOT:
 		base = cbrt(base);
-		return (numerator == 1.0) ? base : pow(base, numerator);
+		return (exponent == 1.0) ? base : pow(base, exponent);
 	case POWER_ODD_ROOT:
 		if (base < 0.0)
 			return -pow(-base, exponent);
@@ -1042,7 +1057,7 @@ static double
 value_of (token_type *p1, int n, const double *values)
 {
 	int	i, start, op, level;
-	double	d, d2, numerator;
+	double	d, d2;
 
 	if (n == 1) {
 		if (p1->kind == CONSTANT)
@@ -1090,8 +1105,8 @@ value_of (token_type *p1, int n, const double *values)
 				break;
 			}
 			if (constants_only(&p1[start], i - start)) {	/* odd roots are for constants only */
-				op = power_kind(d2, &numerator);
-				d = power_of(op, d, d2, numerator);
+				op = power_kind(&d2);
+				d = power_of(op, d, d2);
 			} else {
 				d = pow(d, d2);
 			}
@@ -1129,29 +1144,43 @@ typedef struct step {
 	short	operand;
 	int	variable;
 	double	constant;
-	double	numerator;	/* of the exponent, see power_kind() */
 } step_type;
 
 #define	MAX_ASIDE	40	/* maximum number of values set aside at a time */
 
-static void
-add_step (matho_expression *e, int op, int operand, const token_type *p1)
+/*
+ * Return true if an expression has a variable of the relation, so that its value is not always the same.
+ */
+static int
+has_variable (const token_type *p1, int n)
+{
+	int	i;
+
+	for (i = 0; i < n; i += 2) {
+		if (p1[i].kind == VARIABLE && p1[i].token.variable >= VAR_OFFSET)
+			return true;
+	}
+	return false;
+}
+
+/*
+ * Add a step. If its operand is the token "p1", "operand" is ignored.
+ */
+static step_type *
+add_step (matho_expression *e, int op, int operand, token_type *p1)
 {
 	step_type	*step = &e->steps[e->n_steps++];
-	double		d;
 
 	step->op = op;
 	step->operand = operand;
-	if (p1 == NULL)
-		return;
-	if (p1->kind == VARIABLE && p1->token.variable >= VAR_OFFSET) {
+	if (p1 && p1->kind == VARIABLE && p1->token.variable >= VAR_OFFSET) {
 		step->operand = OPERAND_VARIABLE;
 		step->variable = p1->token.variable - VAR_OFFSET;
-	} else if (p1->kind == CONSTANT) {
-		step->constant = p1->token.constant;
-	} else {
-		step->constant = (p1->kind == VARIABLE && var_is_const(p1->token.variable, &d)) ? d : NAN;
+	} else if (p1) {
+		step->operand = OPERAND_CONSTANT;
+		step->constant = value_of(p1, 1, NULL);
 	}
+	return step;
 }
 
 /*
@@ -1171,6 +1200,10 @@ compile (matho_expression *e, token_type *p1, int n, int aside)
 		return false;
 	if (n == 1) {
 		add_step(e, STEP_LOAD, OPERAND_CONSTANT, p1);
+		return true;
+	}
+	if (!has_variable(p1, n)) {		/* something like (2*pi)^(1/2), calculated now */
+		add_step(e, STEP_LOAD, OPERAND_CONSTANT, NULL)->constant = value_of(p1, n, NULL);
 		return true;
 	}
 	level = min_level(p1, n);
@@ -1193,12 +1226,13 @@ compile (matho_expression *e, token_type *p1, int n, int aside)
 		if (op >= FACTORIAL) {
 			add_step(e, op, OPERAND_NONE, NULL);
 		} else if (op == POWER && constants_only(&p1[start], i - start)) {
-			add_step(e, STEP_POWER, OPERAND_CONSTANT, NULL);
-			step = &e->steps[e->n_steps-1];
+			step = add_step(e, STEP_POWER, OPERAND_CONSTANT, NULL);
 			step->constant = value_of(&p1[start], i - start, NULL);
-			step->op += power_kind(step->constant, &step->numerator);
+			step->op += power_kind(&step->constant);
 		} else if (i - start == 1) {
 			add_step(e, op, OPERAND_CONSTANT, &p1[start]);
+		} else if (!has_variable(&p1[start], i - start)) {
+			add_step(e, op, OPERAND_CONSTANT, NULL)->constant = value_of(&p1[start], i - start, NULL);
 		} else {
 			if (!compile(e, &p1[start], i - start, aside + 1))
 				return false;
@@ -1214,9 +1248,17 @@ compile (matho_expression *e, token_type *p1, int n, int aside)
 static void
 compile_expression (matho_expression *e)
 {
+	step_type	*steps;
+
 	e->steps = (step_type *) allocate(e->n_shown * sizeof(step_type));
 	if (!compile(e, e->shown, e->n_shown, 0))
 		e->n_steps = 0;
+	if (e->n_steps == 0) {
+		free(e->steps);
+		e->steps = NULL;
+	} else if ((steps = (step_type *) realloc(e->steps, e->n_steps * sizeof(step_type))) != NULL) {
+		e->steps = steps;
+	}
 }
 
 static double
@@ -1280,7 +1322,7 @@ run_steps (const step_type *step, int n, const double *values)
 			break;
 		default:
 			if (step->op >= STEP_POWER)
-				d = power_of(step->op - STEP_POWER, d, d2, step->numerator);
+				d = power_of(step->op - STEP_POWER, d, d2);
 			else
 				d = function_value(step->op, d);
 			break;

@@ -100,6 +100,8 @@ static int	last_int_var = 0;
 static int	other_solutions[16];	/* equation spaces with solutions found by solve_sub() besides its result */
 static int	n_other_solutions;
 static char	other_strict[16];	/* true for those that have to hold wherever they are real, see solve_divisor() */
+static char	other_inexact[16];	/* true for those that lose digits for some values, see polynomial_factors() */
+static int	solved_inexact;		/* the same for the result of solve_sub() */
 
 #if	!LIBRARY
 /*
@@ -1327,7 +1329,7 @@ take_logarithms (long v, token_type *leftp, int *leftnp, token_type *rightp, int
 /*
  * Return true if 0 < x^d is the same as 0 < x, which is not so for even powers like x^2 and x^(2/3).
  */
-static int
+int
 keeps_sign (double d)
 {
 	double	numerator, denominator;
@@ -1794,12 +1796,12 @@ static int
 add_solution (long v, token_type *p, int n, short_type *angle)
 {
 	token_type	want;
-	int		en, rv;
+	int		en, rv, this_one = n_other_solutions, outer_inexact = solved_inexact;
 
 	if (n_other_solutions >= ARR_CNT(other_solutions))
 		return false;
 	en = next_espace();
-	other_strict[n_other_solutions] = false;
+	other_strict[n_other_solutions] = other_inexact[n_other_solutions] = false;
 	other_solutions[n_other_solutions++] = en;
 	n_lhs[en] = n_rhs[en] = 0;
 	put_expression(lhs[en], &n_lhs[en], p, n, 1);
@@ -1809,15 +1811,18 @@ add_solution (long v, token_type *p, int n, short_type *angle)
 	want.level = 1;
 	want.kind = VARIABLE;
 	want.token.variable = v;
+	solved_inexact = false;
 	rv = solve_sub(&want, 1, lhs[en], &n_lhs[en], rhs[en], &n_rhs[en]);
+	other_inexact[this_one] = solved_inexact;
+	solved_inexact = outer_inexact;
 	if (rv <= 0) {
 		free_solutions(n_other_solutions - 1);
 	} else if (rv > 1) {		/* the solution 0 was removed */
 		if (n_other_solutions >= ARR_CNT(other_solutions))
 			return false;
 		en = next_espace();
-		other_strict[n_other_solutions] = false;
-	other_solutions[n_other_solutions++] = en;
+		other_strict[n_other_solutions] = other_inexact[n_other_solutions] = false;
+		other_solutions[n_other_solutions++] = en;
 		n_lhs[en] = n_rhs[en] = 0;
 		put_variable(lhs[en], &n_lhs[en], v, 1);
 		put_constant(rhs[en], &n_rhs[en], 0.0, 1);
@@ -1983,6 +1988,7 @@ solve_product (long v, token_type *leftp, int *leftnp, token_type *rightp, int *
 	if (n_other_solutions <= old_n)
 		return false;
 	n = other_solutions[--n_other_solutions];
+	solved_inexact = other_inexact[n_other_solutions];
 	blt(leftp, lhs[n], n_lhs[n] * sizeof(token_type));
 	*leftnp = n_lhs[n];
 	blt(rightp, rhs[n], n_rhs[n] * sizeof(token_type));
@@ -2046,7 +2052,8 @@ solve_factors (long v, token_type *leftp, int *leftnp, token_type *rightp, int *
 {
 	token_type	root[3];
 	int		ens[MAX_FACTORS];
-	int		i, n, l, en, failed = false, old_n = n_other_solutions;
+	char		inexact[MAX_FACTORS];
+	int		i, k, n, l, en, failed = false, old_n = n_other_solutions;
 #if	LIBRARY
 	int		rv;
 #endif
@@ -2057,7 +2064,7 @@ solve_factors (long v, token_type *leftp, int *leftnp, token_type *rightp, int *
 	put_operator(lhs[en], &n_lhs[en], MINUS, 1);
 	put_expression(lhs[en], &n_lhs[en], rightp, *rightnp, 2);
 	l = substitute_roots(v, lhs[en], &n_lhs[en]);
-	n = l ? polynomial_factors(lhs[en], n_lhs[en], (l > 1) ? V_SUBST : v, ens, ARR_CNT(ens)) : 0;
+	n = l ? polynomial_factors(lhs[en], n_lhs[en], (l > 1) ? V_SUBST : v, ens, inexact, ARR_CNT(ens)) : 0;
 	n_lhs[en] = 0;
 	if (n == 0)
 		return false;
@@ -2075,12 +2082,15 @@ solve_factors (long v, token_type *leftp, int *leftnp, token_type *rightp, int *
 	debug_string(1, _("Solving each factor of the polynomial."));
 	for (i = 0; i < n; i++) {
 		if (!failed) {
+			k = n_other_solutions;
 #if	LIBRARY
 			rv = add_solution(v, lhs[ens[i]], n_lhs[ens[i]], NULL);
 			failed = (rv == 0 || rv == -1);	/* all roots or none */
 #else
 			add_solution(v, lhs[ens[i]], n_lhs[ens[i]], NULL);
 #endif
+			for (; k < n_other_solutions; k++)
+				other_inexact[k] |= inexact[i];
 		}
 		n_lhs[ens[i]] = n_rhs[ens[i]] = 0;
 	}
@@ -2089,6 +2099,7 @@ solve_factors (long v, token_type *leftp, int *leftnp, token_type *rightp, int *
 		return false;
 	}
 	n = other_solutions[--n_other_solutions];
+	solved_inexact = other_inexact[n_other_solutions];
 	blt(leftp, lhs[n], n_lhs[n] * sizeof(token_type));
 	*leftnp = n_lhs[n];
 	blt(rightp, rhs[n], n_rhs[n] * sizeof(token_type));
@@ -2321,16 +2332,6 @@ solve_for_angle (int way, long v, token_type *leftp, int *leftnp, token_type *ri
 	return true;
 }
 
-/* What solve_lambert() collects from an equation with x: */
-typedef struct {
-	short_type	with_both;	/* the sum of what x*e^(k*x) is multiplied by, */
-	short_type	with_power;	/* that of e^(k*x), */
-	short_type	with_x;		/* that of x, */
-	short_type	rest;		/* and the terms without x */
-	short_type	k;
-	int		n_both, n_power, n_x, n_rest;
-} lambert_type;
-
 /*
  * Append the factors of a term without variable "v" to a sum that is set aside.
  *
@@ -2501,43 +2502,39 @@ static int
 solve_lambert (long v, token_type *leftp, int *leftnp, token_type *rightp, int *rightnp)
 {
 	part_type	terms[MAX_PARTS], factors[MAX_PARTS];
-	lambert_type	l;
-	short_type	k, *sum, *m, *b, *s;
+	short_type	sums[4];	/* what the terms are multiplied by: those without x, with x, with e^(k*x), and with both */
+	short_type	k, this_k, *m, *b, *s;
 	long		x = v;
 	double		ratio, sign;
 	int		i, j, n, n_factors, linear, power, level;
 
 	make_difference(leftp, leftnp, rightp, *rightnp, true);
-	if (v != V_LOG) {
-		if (log_of_self_power(v, leftp, leftnp) | split_logarithms(v, leftp, leftnp))
-			expand_side(leftp, leftnp, true);
-		for (i = 1; i < *leftnp; i += 2) {
-			if (leftp[i].token.operatr == LOGARITHM && leftp[i-1].kind == VARIABLE && leftp[i-1].token.variable == v
-			    && (i == 1 || leftp[i-2].level < leftp[i].level)) {
-				scratch[0].level = 1;
-				scratch[0].kind = VARIABLE;
-				scratch[0].token.variable = V_LOG;
-				replace_part(leftp, leftnp, i - 1, i + 2, 1);
-				x = V_LOG;
-			}
-		}
-		if (x == V_LOG) {			/* all other x are e^ln(x) */
+	if (log_of_self_power(v, leftp, leftnp) | split_logarithms(v, leftp, leftnp))
+		expand_side(leftp, leftnp, true);
+	for (i = 1; i < *leftnp; i += 2) {
+		if (leftp[i].token.operatr == LOGARITHM && leftp[i-1].kind == VARIABLE && leftp[i-1].token.variable == v
+		    && (i == 1 || leftp[i-2].level < leftp[i].level)) {
 			n = 0;
-			put_variable(scratch, &n, V_E, 1);
-			put_operator(scratch, &n, POWER, 1);
 			put_variable(scratch, &n, V_LOG, 1);
-			if (subst_var_with_exp(leftp, leftnp, scratch, n, v)) {
-				simp_loop(leftp, leftnp);
-				expand_side(leftp, leftnp, true);
-			}
+			replace_part(leftp, leftnp, i - 1, i + 2, n);
+			x = V_LOG;
 		}
 	}
-	l.with_both.n = l.with_power.n = l.with_x.n = l.rest.n = l.k.n = 0;
-	l.n_both = l.n_power = l.n_x = l.n_rest = 0;
-	put_constant(l.with_both.p, &l.with_both.n, 0.0, 1);
-	put_constant(l.with_power.p, &l.with_power.n, 0.0, 1);
-	put_constant(l.with_x.p, &l.with_x.n, 0.0, 1);
-	put_constant(l.rest.p, &l.rest.n, 0.0, 1);
+	if (x == V_LOG) {			/* all other x are e^ln(x) */
+		n = 0;
+		put_variable(scratch, &n, V_E, 1);
+		put_operator(scratch, &n, POWER, 1);
+		put_variable(scratch, &n, V_LOG, 1);
+		if (subst_var_with_exp(leftp, leftnp, scratch, n, v)) {
+			simp_loop(leftp, leftnp);
+			expand_side(leftp, leftnp, true);
+		}
+	}
+	k.n = 0;
+	for (i = 0; i < 4; i++) {
+		sums[i].n = 0;
+		put_constant(sums[i].p, &sums[i].n, 0.0, 1);
+	}
 	n = split_parts(leftp, 0, *leftnp, PLUS, MINUS, terms);
 	if (n == 0)
 		return false;
@@ -2545,65 +2542,52 @@ solve_lambert (long v, token_type *leftp, int *leftnp, token_type *rightp, int *
 		n_factors = split_parts(leftp, terms[i].start, terms[i].end, TIMES, DIVIDE, factors);
 		if (n_factors == 0)
 			return false;
-		linear = power = false;
+		linear = power = 0;
 		for (j = 0; j < n_factors; j++) {
 			if (!found_var(&leftp[factors[j].start], factors[j].end - factors[j].start, x))
 				continue;
 			if (factors[j].end == factors[j].start + 1) {
 				if (linear || factors[j].op == DIVIDE)
 					return false;
-				linear = true;
+				linear = 1;
 			} else {
-				if (power || !get_exponent(leftp, &factors[j], x, false, &k))
+				if (power || !get_exponent(leftp, &factors[j], x, false, &this_k))
 					return false;
-				power = true;
-				if (l.k.n == 0)
-					l.k = k;
-				else if (!get_ratio(k.p, k.n, l.k.p, l.k.n, &ratio) || ratio != 1.0)
+				power = 1;
+				if (k.n == 0)
+					k = this_k;
+				else if (!get_ratio(this_k.p, this_k.n, k.p, k.n, &ratio) || ratio != 1.0)
 					return false;
 			}
 		}
-		if (linear && power) {
-			sum = &l.with_both;
-			l.n_both++;
-		} else if (power) {
-			sum = &l.with_power;
-			l.n_power++;
-		} else if (linear) {
-			sum = &l.with_x;
-			l.n_x++;
-		} else {
-			sum = &l.rest;
-			l.n_rest++;
-		}
-		if (!add_coefficient(sum, leftp, &terms[i], factors, n_factors, x))
+		if (!add_coefficient(&sums[linear + 2 * power], leftp, &terms[i], factors, n_factors, x))
 			return false;
 	}
-	if (l.n_both && !l.n_x && l.n_rest) {		/* (b*x + s)*e^(k*x) + m = 0 */
+/* A sum without terms is the 0 it started with. */
+	if (sums[3].n > 1 && sums[1].n == 1 && sums[0].n > 1) {		/* (b*x + s)*e^(k*x) + m = 0 */
 		sign = 1.0;
-		m = &l.rest;
-		b = &l.with_both;
-		s = &l.with_power;
-	} else if (l.n_power && l.n_x && !l.n_both) {	/* m*e^(k*x) + b*x + s = 0 */
+		m = &sums[0];
+		b = &sums[3];
+		s = &sums[2];
+	} else if (sums[2].n > 1 && sums[1].n > 1 && sums[3].n == 1) {	/* m*e^(k*x) + b*x + s = 0 */
 		sign = -1.0;
-		m = &l.with_power;
-		b = &l.with_x;
-		s = &l.rest;
+		m = &sums[2];
+		b = &sums[1];
+		s = &sums[0];
 	} else {
 		return false;
 	}
 	level = (x == V_LOG) ? 2 : 1;
 #if	LIBRARY
-	n_tlhs = 0;
-	put_variable(tlhs, &n_tlhs, v, 2);
-	put_operator(tlhs, &n_tlhs, MINUS, 1);
+	n = 0;
+	put_variable(scratch, &n, v, 2);
+	put_operator(scratch, &n, MINUS, 1);
 	if (x == V_LOG) {
-		put_variable(tlhs, &n_tlhs, V_E, 2);
-		put_operator(tlhs, &n_tlhs, POWER, 2);
+		put_variable(scratch, &n, V_E, 2);
+		put_operator(scratch, &n, POWER, 2);
 	}
-	put_lambert(tlhs, &n_tlhs, level + 1, LAMBERTWM1, sign, m, b, s, &l.k);
-	blt(scratch, tlhs, n_tlhs * sizeof(token_type));	/* solving uses tlhs[] */
-	add_solution(v, scratch, n_tlhs, NULL);
+	put_lambert(scratch, &n, level + 1, LAMBERTWM1, sign, m, b, s, &k);
+	add_solution(v, scratch, n, NULL);
 #else
 	warning(_("There may be another solution, with the lower branch of the Lambert W function."));
 #endif
@@ -2614,7 +2598,7 @@ solve_lambert (long v, token_type *leftp, int *leftnp, token_type *rightp, int *
 		put_variable(rightp, rightnp, V_E, 1);
 		put_operator(rightp, rightnp, POWER, 1);
 	}
-	put_lambert(rightp, rightnp, level, LAMBERTW, sign, m, b, s, &l.k);
+	put_lambert(rightp, rightnp, level, LAMBERTW, sign, m, b, s, &k);
 	return true;
 }
 
@@ -4428,7 +4412,7 @@ check_roots (attempt_type *a)
 		if (found_var(rhs[roots[i].en], n_rhs[roots[i].en], IMAGINARY)
 		    || exp_contains_infinity(rhs[roots[i].en], n_rhs[roots[i].en]))
 			roots[i].lost++;
-		roots[i].conditional = (roots[i].failed || roots[i].not_real || roots[i].lost || outside[i]);
+		roots[i].conditional = (roots[i].failed || roots[i].not_real || roots[i].lost || outside[i] || roots[i].inexact);
 		for (j = 0; j < i && !(same[j][i] && compared[j][i]); j++)
 			;
 /* With large numbers, a false root might pass because it makes no difference, so it must have been wanted once: */
@@ -4489,7 +4473,7 @@ try_task (void (*task)(attempt_type *), attempt_type *a, unsigned long budget)
 	jmp_buf		save_save;
 	unsigned long	save_limit = work_limit;
 	unsigned long	save_done = work_done;
-	int		code, limited;
+	int		code, limited, mark = inferred_mark();
 
 	if (budget && (work_limit == 0 || work_done + budget < work_limit))
 		work_limit = work_done + budget;
@@ -4507,6 +4491,7 @@ try_task (void (*task)(attempt_type *), attempt_type *a, unsigned long budget)
 		partial_flag = true;	/* might have been changed temporarily */
 		symb_flag = false;
 		approximate_roots = false;
+		forget_inferred(mark);
 		if (code == 13 && !limited)
 			longjmp(jmp_save, code);
 	}
@@ -4578,6 +4563,7 @@ solve_attempt (attempt_type *a)
 		return;
 	}
 	n_other_solutions = 0;
+	solved_inexact = false;
 	i = solve_sub(&want, 1, lhs[work], &n_lhs[work], rhs[work], &n_rhs[work]);
 	if (i <= 0) {
 		if (i == ROOTS_UNSOLVED || !wrong_claim(a, i))
@@ -4591,6 +4577,8 @@ solve_attempt (attempt_type *a)
 		simpa_repeat(work, true, false);
 	if (!solved_equation(work) || lhs[work][0].token.variable != a->v || !split_roots(a, work))
 		return;
+	for (en = 0; en < a->n_roots; en++)
+		a->roots[en].inexact = solved_inexact;
 	if (i > 1) {
 /* the solution 0 was removed while solving */
 		en = next_espace();
@@ -4604,8 +4592,10 @@ solve_attempt (attempt_type *a)
 		simp_loop(rhs[other_solutions[i]], &n_rhs[other_solutions[i]]);
 		en = a->n_roots;
 		split_roots(a, other_solutions[i]);
-		for (; en < a->n_roots; en++)
+		for (; en < a->n_roots; en++) {
 			a->roots[en].strict = other_strict[i];
+			a->roots[en].inexact = other_inexact[i];
+		}
 	}
 	if (a->n_roots) {
 		check_roots(a);
@@ -4619,15 +4609,17 @@ solve_attempt (attempt_type *a)
 static void
 simplify_roots (attempt_type *a)
 {
-	int	i, en;
+	int	i, en, inexact;
 
 	repeat_flag = true;
 	for (i = 0; i < a->n_roots; i++) {
 		en = next_espace();
 		copy_espace(a->roots[i].en, en);
 		simpa_repeat_side(rhs[en], &n_rhs[en], false, false);
+		inexact = a->roots[i].inexact;
 		memset(&a->roots[i], 0, sizeof(a->roots[i]));
 		a->roots[i].en = en;
+		a->roots[i].inexact = inexact;
 	}
 	check_roots(a);
 }
@@ -4740,9 +4732,8 @@ find_roots (int en, long v, root_type *roots)
 {
 	attempt_type	best, other;
 	unsigned long	start = work_done;
-	int		i, too_large;
+	int		too_large;
 
-	inexact_cubic = false;
 /* What is in a logarithm has to be positive for the equation to be real, so this is no assumption: */
 	while (infer_positive(lhs[en], n_lhs[en]) | infer_positive(rhs[en], n_rhs[en]))
 		;
@@ -4800,10 +4791,6 @@ find_roots (int en, long v, root_type *roots)
 		best = other;
 	keep_roots(&best);
 	memcpy(roots, best.roots, best.n_roots * sizeof(roots[0]));
-/* The formulas of a cubic lose digits where a root is close to another one, or much smaller than the coefficients. */
-/* With numbers as coefficients that is seen when the roots are checked, otherwise it depends on the values: */
-	for (i = 0; inexact_cubic && i < best.n_roots; i++)
-		roots[i].conditional = true;
 	return best.n_roots;
 }
 

@@ -55,10 +55,6 @@ find(const matho_relation *r, const char *variable)
 	return i;
 }
 
-/*
- * Solve a relation, and set result[] to all roots or the error message.
- * Conditional roots get a "?".
- */
 static const char	*positive;	/* names of the variables that are positive, with a blank after each */
 
 static matho_relation *
@@ -77,6 +73,10 @@ new_relation(const char *relation, matho_error *error)
 	return r;
 }
 
+/*
+ * Solve a relation, and set result[] to all roots or the error message.
+ * Conditional roots get a "?".
+ */
 static matho_status
 solve(const char *relation, const char *variable)
 {
@@ -699,10 +699,23 @@ main(void)
 	expect("98-98*X^(1/2)-2*X+2*X^(3/2)=0", "X", "1; 49");
 /* One real root or three, depending on A: the roots of the formula that does not apply are not real. */
 /* With variables in its coefficients, the roots of a cubic are always conditional: they lose digits for some values. */
-	expect("X^3+A*X+1=0", "X", "2*((A^2)^(1/4))*cos((acos(-3*(3^(1/2))/(2*((A^2)^(3/4)))) - (4*pi))/3)*(3^(1/2))/3 ?; "
-	    "2*((A^2)^(1/4))*cos((acos(-3*(3^(1/2))/(2*((A^2)^(3/4)))) - (2*pi))/3)*(3^(1/2))/3 ?; "
-	    "2*((A^2)^(1/4))*cos(acos(-3*(3^(1/2))/(2*((A^2)^(3/4))))/3)*(3^(1/2))/3 ?; "
-	    "(((((1/4) + (A^3/27))^(1/2)) - (1/2))^(1/3)) - (((1/2) + (((1/4) + (A^3/27))^(1/2)))^(1/3)) ?");
+	expect("X^3+A*X+1=0", "X", "2*((-1*A/3)^(1/2))*cos((acos(-3*(3^(1/2))/(2*((A^2)^(3/4)))) - (4*pi))/3) ?; "
+	    "2*((-1*A/3)^(1/2))*cos((acos(-3*(3^(1/2))/(2*((A^2)^(3/4)))) - (2*pi))/3) ?; "
+	    "2*((-1*A/3)^(1/2))*cos(acos(-3*(3^(1/2))/(2*((A^2)^(3/4))))/3) ?; "
+	    "(((((1/4) + (A^3/27))^(1/2)) - (1/2))^(1/3)) + ((-1*((1/2) + (((1/4) + (A^3/27))^(1/2))))^(1/3)) ?");
+	{
+		static const double	one_root[] = { 0.0, 3.0 }, three_roots[] = { 0.0, -3.0 };
+		matho_error		error;
+		matho_relation		*r = matho_relation_new("X^3+A*X+1=0", NULL, &error);
+		const matho_expression	*e = matho_solve(r, 0, &error);
+
+		snprintf(result, sizeof(result), "%g %g", matho_value(e, one_root), matho_value(e, three_roots));
+		check("where the cosine formula does not apply, it is not real", isnan(matho_value(e, one_root))
+		    && fabs(matho_value(e, three_roots) + 1.8793852415718169) <= 1e-12);
+		matho_relation_free(r);
+	}
+	expect("(X-2)*(X^3+X-Y)=0", "X", "(((Y/2) + (((Y^2/4) + (1/27))^(1/2)))^(1/3)) + (((Y/2) - (((Y^2/4) + (1/27))^(1/2)))^(1/3)) ?; 2");
+	expect("X^4+2*A*X^3+(A^2+2*B)*X^2+2*A*B*X+B^2=0", "X", "(((A^2 - (4*B))^(1/2)) - A)/2; -1*(((A^2 - (4*B))^(1/2)) + A)/2");	/* a square */
 	expect("Y=X^3+A*X^2", "X", "(((Y/2) - (A^3/27) + ((((729*Y^2) - (108*Y*A^3))^(1/2))/54))^(1/3)) + (((Y/2) - (A^3/27) - ((((729*Y^2) - (108*Y*A^3))^(1/2))/54))^(1/3)) - (A/3) ?; "
 	    "((2*((A^2)^(1/2))*cos(acos(((27*Y/(2*A^2)) - A)/((A^2)^(1/2)))/3)) - A)/3 ?; "
 	    "((2*((A^2)^(1/2))*cos((acos(((27*Y/(2*A^2)) - A)/((A^2)^(1/2))) - (4*pi))/3)) - A)/3 ?; "
@@ -779,7 +792,9 @@ main(void)
 	    && strstr(matho_function_code("lambertw"), "static double lambertw (double x)")
 	    && strstr(matho_function_code("lambertwm1"), "static double lambertwm1 (double x)")
 	    && strstr(matho_function_code("digamma"), "static double digamma (double x)")
-	    && matho_function_code("sin") == NULL && matho_function_code(NULL) == NULL);
+	    && matho_function_code("sin") == NULL && matho_function_code(NULL) == NULL
+	    && strcmp(matho_function_name(0), "norminv") == 0 && strcmp(matho_function_name(4), "newton") == 0
+	    && matho_function_name(5) == NULL && matho_function_name(-1) == NULL);
 	for (i = 0; exponentials[i]; i++)
 		expect_values(exponentials[i], 1.9);
 

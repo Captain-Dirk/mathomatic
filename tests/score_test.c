@@ -311,12 +311,15 @@ get_values(const matho_relation *r, double *list)
 
 /*
  * Add a comparison of the generated code with matho_value() to the code file.
- * They have to agree everywhere, also about where there is no real value.
+ * They have to agree everywhere, also about where there is no real value. The exception is a point where
+ * a root loses so many digits that matho_value() is not what the evaluator of this file gets with more of them:
+ * the code loses others there. "known" is false if the root has functions that this evaluator does not have.
  */
 static void
-emit(const matho_relation *relation, const char *text, const char *variable, const matho_expression *root)
+emit(const matho_relation *relation, const char *text, const char *variable, const matho_expression *root, int known)
 {
-	double		list[MAX_NAMES];
+	double		list[MAX_NAMES], value;
+	real		x;
 	int		i, k;
 	matho_error	error;
 	const char	*code = matho_code(root, MATHO_C, NULL, &error);
@@ -333,14 +336,18 @@ emit(const matho_relation *relation, const char *text, const char *variable, con
 		for (i = 0; i < n_names; i++)
 			values[i] = (real) (double) sample(k);
 		get_values(relation, list);
+		value = matho_value(root, list);
+		if (known && isfinite(value)) {
+			x = evaluate(matho_text(root));
+			if (!(fabsl(value - x) <= 1e-9L * (1 + fabsl(x))))
+				continue;
+		}
 		fprintf(code_file, " {");
 		for (i = 0; i < n_names; i++)
 			fprintf(code_file, " double %s = %.17g;", names[i], (double) values[i]);
 		for (i = 0; i < n_names; i++)
 			fprintf(code_file, " (void) %s;", names[i]);
-/* A conditional root may lose digits for some values, and the code loses others then: */
-		fprintf(code_file, "\n check(\"%s for %s\", %.17g, %s, %s); }\n", text, variable, matho_value(root, list), code,
-		    matho_conditional(root) ? "1e-4" : "1e-9");
+		fprintf(code_file, "\n check(\"%s for %s\", %.17g, %s, 1e-9); }\n", text, variable, value, code);
 	}
 	fprintf(code_file, "}\n");
 }
@@ -465,7 +472,7 @@ solve(const char *relation, const char *variable, const char *left)
 	}
 	if (result == SOLVED) {
 		for (j = 0; j < n_roots; j++)
-			emit(r, relation, variable, root[j]);
+			emit(r, relation, variable, root[j], 1);
 	}
 	matho_relation_free(r);
 	return result;
@@ -639,12 +646,12 @@ main(int argc, char **argv)
 			return 2;
 		fprintf(code_file, "#include <stdio.h>\n#include <math.h>\nstatic int bad;\n"
 		    "#define nan NAN\n#define inf INFINITY\n"
-		    "%s%s%s%s%s"
+		    "%s"
 		    "static void check(const char *what, double expected, double d, double tolerance) {\n"
 		    " if (d != expected && !(isnan(d) && isnan(expected)) && !(fabs(d - expected) <= tolerance * (1 + fabs(expected)))) {\n"
-		    "  printf(\"FAIL: code: %%s: %%.17g instead of %%.17g\\n\", what, d, expected); bad++; } }\n",
-		    matho_function_code("norminv"), matho_function_code("lambertw"), matho_function_code("lambertwm1"),
-		    matho_function_code("digamma"), matho_function_code("newton"));
+		    "  printf(\"FAIL: code: %%s: %%.17g instead of %%.17g\\n\", what, d, expected); bad++; } }\n", "");
+		for (i = 0; matho_function_name(i); i++)
+			fputs(matho_function_code(matho_function_name(i)), code_file);
 	}
 	verbose = (argc > 3);
 	memset(score, 0, sizeof(score));
@@ -716,7 +723,7 @@ main(int argc, char **argv)
 		const matho_expression	*e;
 
 		for (e = matho_solve(r, 1, &error); e; e = matho_next(e))
-			emit(r, "Y=X*e^X", "X", e);
+			emit(r, "Y=X*e^X", "X", e, 0);
 		matho_relation_free(r);
 	}
 	if (code_file) {
