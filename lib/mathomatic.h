@@ -107,7 +107,8 @@ EXPORT void matho_positive(matho_relation *relation, int variable, int positive)
  * There are only real roots, which were checked at many points with rounding errors in mind.
  * A root is conditional, if it does not satisfy the relation for some values of the other variables,
  * like X = Y^2 for Y = sqrt(X) with negative Y. Then the caller has to check the residual.
- * The roots of a cubic lose digits where two of them are close to each other.
+ * This includes the roots of a cubic with variables in its coefficients: for some values, they are not real
+ * or not accurate, which is where a root is close to another one or much smaller than the coefficients.
  * The first root is the one that is right most often if all variables are positive.
  * If the variable is in an angle, only the roots within one period are returned, like asin(Y) and pi - asin(Y).
  *

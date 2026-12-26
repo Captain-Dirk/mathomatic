@@ -1653,6 +1653,76 @@ simpa_side (
 }
 
 /*
+ * Make k*ln(b) of the logarithm of a number that is a power, like 3*ln(2) of ln(8) and -2*ln(3) of ln(1/9).
+ *
+ * Return true if there was one.
+ */
+static int
+split_number_logarithms (token_type *equation, int *np)
+{
+	double	numerator, denominator, d, base;
+	int	i, k, n, modified = false;
+
+	for (i = 1; i < *np; i += 2) {
+		if (equation[i].token.operatr != LOGARITHM || equation[i-1].kind != CONSTANT
+		    || (i > 1 && equation[i-2].level >= equation[i].level)
+		    || !f_to_fraction(equation[i-1].token.constant, &numerator, &denominator)
+		    || numerator <= 0.0 || (numerator != 1.0 && denominator != 1.0))
+			continue;
+		d = max(numerator, denominator);
+		for (k = 40; k >= 2; k--) {
+			base = my_round(pow(d, 1.0 / k));
+			if (base >= 2.0 && pow(base, (double) k) == d)
+				break;
+		}
+		if (k < 2)
+			continue;
+		n = 0;
+		put_constant(scratch, &n, (denominator == 1.0) ? k : -k, 1);
+		put_operator(scratch, &n, TIMES, 1);
+		put_constant(scratch, &n, base, 3);
+		put_operation(scratch, &n, LOGARITHM, 1.0, 2);
+		replace_part(equation, np, i - 1, i + 2, n);
+		modified = true;
+	}
+	return modified;
+}
+
+/*
+ * Split the logarithms of products, quotients and powers in an expression, if it gets shorter by that,
+ * like ln(2*x)-ln(2), ln(x^3)-3*ln(x) and ln(8)/ln(2). What is in a logarithm is positive, see infer_positive().
+ */
+static void
+shorter_logarithms (token_type *equation, int *np, int quick_flag, int frac_flag)
+{
+	token_type	*save;
+	char		*positive;
+	int		i, modified, old_n = *np;
+
+	for (i = 1; i < old_n && equation[i].token.operatr != LOGARITHM; i += 2)
+		;
+	if (i >= old_n)
+		return;
+	save = (token_type *) malloc(old_n * sizeof(token_type) + sizeof(var_positive));
+	if (save == NULL)
+		return;
+	positive = (char *) &save[old_n];
+	blt(save, equation, old_n * sizeof(token_type));
+	memcpy(positive, var_positive, sizeof(var_positive));
+	infer_positive(equation, old_n);
+	modified = split_logarithms(0L, equation, np);
+	modified |= split_number_logarithms(equation, np);
+	if (modified)
+		simpa_side(equation, np, quick_flag, frac_flag);
+	if (*np >= old_n) {
+		blt(equation, save, old_n * sizeof(token_type));
+		*np = old_n;
+	}
+	memcpy(var_positive, positive, sizeof(var_positive));	/* this is only known about the expression as it was */
+	free(save);
+}
+
+/*
  * This routine is used by the simplify command,
  * and is the slowest and most thorough simplify of all.
  * It repeats the simplification until the smallest expression is achieved,
@@ -1689,6 +1759,7 @@ simpa_repeat_side (
 	}
 	if (!frac_flag)
 		shorter_normal_form(equation, np);
+	shorter_logarithms(equation, np, quick_flag, frac_flag);
 }
 
 /*
@@ -1814,6 +1885,12 @@ simp_pp (token_type *equation, int *np)
 							if ((i + 2) == j && equation[i+1].kind == CONSTANT) {
 								f_to_fraction(equation[i+1].token.constant, &numerator, &denominator);
 								if (fmod(numerator, 2.0) == 0.0) {
+/* (x^4)^(1/4) is not x, but it is (x^2)^(1/2): */
+									if (denominator == 1.0 && numerator >= 4.0) {
+										equation[j+1].token.constant *= numerator / 2.0;
+										equation[i+1].token.constant = 2.0;
+										modified = true;
+									}
 									break;
 								}
 							} else
@@ -1899,8 +1976,25 @@ integer_root_simp (token_type *equation, int *np)
 						}
 					}
 				}
-				if (d1 == 1.0)
+				if (d1 == 1.0) {
+/* 9^(1/4) is 3^(1/2): divide the exponents of the prime factors and the denominator by what they have in common */
+					d1 = denominator;
+					for (j = 0; j < uno; j++) {
+						if (unique[j] > 0.0)
+							d1 = gcd(d1, (double) ucnt[j]);
+					}
+					if (d1 > 1.0 && fmod(d1, 1.0) == 0.0) {
+						for (j = 0; j < uno; j++) {
+							if (unique[j] > 0.0)
+								ucnt[j] /= (int) d1;
+						}
+						equation[i-1].token.constant = multiply_out_unique();
+						equation[i+1].token.constant = 1.0;
+						equation[i+3].token.constant = denominator / d1;
+						modified = true;
+					}
 					continue;
+				}
 				if (*np + 2 > n_tokens) {
 					error_huge();
 				}

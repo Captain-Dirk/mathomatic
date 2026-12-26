@@ -4740,8 +4740,9 @@ find_roots (int en, long v, root_type *roots)
 {
 	attempt_type	best, other;
 	unsigned long	start = work_done;
-	int		too_large;
+	int		i, too_large;
 
+	inexact_cubic = false;
 /* What is in a logarithm has to be positive for the equation to be real, so this is no assumption: */
 	while (infer_positive(lhs[en], n_lhs[en]) | infer_positive(rhs[en], n_rhs[en]))
 		;
@@ -4799,6 +4800,10 @@ find_roots (int en, long v, root_type *roots)
 		best = other;
 	keep_roots(&best);
 	memcpy(roots, best.roots, best.n_roots * sizeof(roots[0]));
+/* The formulas of a cubic lose digits where a root is close to another one, or much smaller than the coefficients. */
+/* With numbers as coefficients that is seen when the roots are checked, otherwise it depends on the values: */
+	for (i = 0; inexact_cubic && i < best.n_roots; i++)
+		roots[i].conditional = true;
 	return best.n_roots;
 }
 

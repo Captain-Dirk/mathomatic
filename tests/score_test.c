@@ -338,7 +338,9 @@ emit(const matho_relation *relation, const char *text, const char *variable, con
 			fprintf(code_file, " double %s = %.17g;", names[i], (double) values[i]);
 		for (i = 0; i < n_names; i++)
 			fprintf(code_file, " (void) %s;", names[i]);
-		fprintf(code_file, "\n check(\"%s for %s\", %.17g, %s); }\n", text, variable, matho_value(root, list), code);
+/* A conditional root may lose digits for some values, and the code loses others then: */
+		fprintf(code_file, "\n check(\"%s for %s\", %.17g, %s, %s); }\n", text, variable, matho_value(root, list), code,
+		    matho_conditional(root) ? "1e-4" : "1e-9");
 	}
 	fprintf(code_file, "}\n");
 }
@@ -621,8 +623,8 @@ main(int argc, char **argv)
 			return 2;
 		fprintf(code_file, "#include <stdio.h>\n#include <math.h>\nstatic int bad;\n"
 		    "#define nan NAN\n#define inf INFINITY\n"
-		    "static void check(const char *what, double expected, double d) {\n"
-		    " if (d != expected && !(isnan(d) && isnan(expected)) && !(fabs(d - expected) <= 1e-9 * (1 + fabs(expected)))) {\n"
+		    "static void check(const char *what, double expected, double d, double tolerance) {\n"
+		    " if (d != expected && !(isnan(d) && isnan(expected)) && !(fabs(d - expected) <= tolerance * (1 + fabs(expected)))) {\n"
 		    "  printf(\"FAIL: code: %%s: %%.17g instead of %%.17g\\n\", what, d, expected); bad++; } }\n");
 	}
 	verbose = (argc > 3);

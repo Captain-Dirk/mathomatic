@@ -3861,6 +3861,8 @@ rf_frac_sign (rf_frac f)
  * and the caller finds out which are at the points where it checks the roots. If the other formula never applies there,
  * its roots are missing.
  */
+int	inexact_cubic;		/* set to true when the roots of a cubic are used that has variables in its coefficients */
+
 static void
 rf_depress (rf_frac b, rf_frac c, rf_frac d, rf_cubic *cp)	/* t^3 + b*t^2 + c*t + d */
 {
@@ -4234,6 +4236,8 @@ polynomial_factors (token_type *p, int n, long v, int *ens, int max_factors)
 		rf_depress(rf_frac_divide(rf_from_poly(rf_coefficient(out[i], kv, 2)), lead),
 		    rf_frac_divide(rf_from_poly(rf_coefficient(out[i], kv, 1)), lead),
 		    rf_frac_divide(rf_from_poly(rf_coefficient(out[i], kv, 0)), lead), item.cubic);
+		if (!item.cubic->numbers)
+			inexact_cubic = true;
 		for (item.k = -1; item.k <= 3; item.k++) {
 			if ((item.k < 0 && !(item.cubic->kinds & 1)) || (item.k >= 0 && item.k < 3 && !(item.cubic->kinds & 2))
 			    || (item.k == 3 && item.cubic->kinds != 4))

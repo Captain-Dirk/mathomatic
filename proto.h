@@ -32,6 +32,7 @@ void set_positive_var(long v, int positive);
 int is_positive(token_type *p, int n);
 int infer_positive(token_type *p, int n);
 int split_logarithms(long v, token_type *p, int *np);
+extern int inexact_cubic;
 int var_in_equation(int i, long v);
 int search_all_for_var(long v, int forward_direction);
 void rename_var_in_es(int en, long from_v, long to_v);
