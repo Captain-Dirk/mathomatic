@@ -79,13 +79,23 @@ Simplifying:
 - The library simplifies large fractions that it gave up on before, as the
   last simplification of a root may take longer.
 
+Fixed:
+
+- Compiled with `-O3 -ffast-math`, factoring an integer could end with
+  "Internal error factoring integers": the compiler multiplies with the
+  reciprocal instead of dividing, and 443/443 is not 1 then. A relation with
+  the root of such a number, which is what the formulas for cubics often
+  have, was not solved. Every version had this, the original too.
+
 Tests:
 
 - [TESTING.md](TESTING.md) says what is tested and how, and has the numbers
   of this version next to those of version 17 and of SymPy; `tests/compare/`
   has the relations, the expressions and the program for that. The library
-  test checks the values of the new functions, random quartics and linear
-  systems, and the functions for generated code compiled with `-ffast-math`.
+  test checks the values of the new functions, random cubics, quartics and
+  linear systems, and the functions for generated code compiled with
+  `-ffast-math`. It runs once more with the library itself compiled with
+  `-O3 -ffast-math -fno-finite-math-only`, which found the error above.
 
 License:
 

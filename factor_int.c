@@ -116,7 +116,9 @@ try_factor (double arg)
 			unique[uno] = arg;
 			ucnt[uno++] = 1;
 		}
-		nn /= arg;
+/* A compiler may multiply with the reciprocal here, as with -ffast-math: then the quotient of 443 by 443 */
+/* is a rounding error less than 1, and nothing after that works. Hence the rounding. */
+		nn = floor(nn / arg + 0.5);
 #if	DEBUG
 		if (fmod(nn, 1.0) != 0.0) {
 			error_bug("nn turned non-integer in try_factor().");

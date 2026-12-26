@@ -297,6 +297,9 @@ did before, and what it does now:
   well). `mathomatic.h` resolves symbol visibility automatically:
   `dllexport`/`visibility("default")` while building, `dllimport` for
   Windows consumers.
+- **Compiler options:** the library is tested with `-O2`, and with
+  `-O3 -ffast-math -fno-finite-math-only`. It has to tell NaN and infinity
+  from numbers, so with fast arithmetic `-fno-finite-math-only` is needed.
 
 ## Building
 

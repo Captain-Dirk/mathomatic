@@ -8,6 +8,8 @@
 # generated code with the solutions. This fails if the score is worse than the
 # last line in lib_score.txt. If it is better, append the line displayed.
 #
+# At last the library test once more with the library compiled with -ffast-math.
+#
 # Usage: ./lib_test.sh [-v]
 #	-v also displays the random relations with false or missing roots.
 #
@@ -79,6 +81,27 @@ fi
 # what is there for NaN and infinity:
 if "$CC" -O2 -ffast-math -w -o "$TMP/fast" "$TMP/code.c.fast.c" -lm 2>/dev/null; then
 	"$TMP/fast" || rv=1
+else
+	echo "skipped: the compiler has no -ffast-math"
+fi
+
+# The library once more, as a program with fast arithmetic compiles it. It has to tell NaN and infinity
+# from numbers, so -fno-finite-math-only is the least it needs:
+FAST="-O3 -ffast-math -fno-finite-math-only"
+mkdir "$TMP/fast.d"
+for f in *.c lib/lib.c; do
+	case $f in main.c) continue;; esac
+	"$CC" $FAST -w -c $FLAGS -o "$TMP/fast.d/`basename $f .c`.o" $f 2>/dev/null &
+done
+wait
+if "$CC" -O2 -w -DSHARED_LIB=1 -Ilib -o "$TMP/fast.d/lib_test" tests/lib_test.c "$TMP"/fast.d/*.o -lm 2>/dev/null; then
+	if "$TMP/fast.d/lib_test" >"$TMP/fast.d/out" 2>&1; then
+		echo "ok: the library compiled with $FAST"
+	else
+		grep -v '^ok: \|^skipped: ' "$TMP/fast.d/out"
+		echo "FAIL: the library compiled with $FAST"
+		rv=1
+	fi
 else
 	echo "skipped: the compiler has no -ffast-math"
 fi

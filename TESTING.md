@@ -58,6 +58,13 @@ array.
   value: such a compiler may leave out what a function does for NaN and
   infinity. They test for these with the bits of the number, and this test
   is why.
+- **The library compiled with `-O3 -ffast-math -fno-finite-math-only`**,
+  as a program with fast arithmetic compiles it, with `lib_test.c` once
+  more. This found that such a compiler multiplies with the reciprocal where
+  the factoring of integers divides, so that 443/443 was not 1, and any
+  relation with the root of such a number ended in an internal error. Plain
+  `-ffast-math` does not work: the library has to tell NaN and infinity from
+  numbers.
 - **The surroundings**: the library object files neither use nor export
   anything but `matho_...` (no `printf`, no `exit`, no `signal`), the header
   compiles as C99 and C++ with all warnings as errors, and every source file
